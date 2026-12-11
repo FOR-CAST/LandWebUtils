@@ -35,9 +35,11 @@ Assembles the inputs of \code{\link[=build_studyarea_partition]{build_studyarea_
 partition and keeps it under \code{destinationPath} as \code{studyAreaPartition.gpkg} (layer \code{tiles}) with a
 sidecar \code{studyAreaPartition.json}. The sidecar holds the md5 of every input file (the LTHFC maps,
 the tenure layer, the ecoregion, ecoprovince and ecodistrict layers and the province layer), every
-parameter, and the builder's attributes \code{over_cap} and \code{dropped_members}. A later call returns the
-cached partition when the files and parameters are the same, and rebuilds it when either differs.
-The cache does not see a change of the builder's code: pass \code{cache = FALSE} to rebuild after one.
+parameter, the target CRS, the version of this package (a fix to the builder changes the tiles),
+and the builder's attributes \code{over_cap} and \code{dropped_members}. A later call returns the cached
+partition when all of these are the same, and rebuilds it when any differs or the cache cannot be
+read. Both files are written under temporary names and renamed into place. Calls that start at the
+same time on a cold cache each build; build once before running branches in parallel.
 }
 \details{
 The inputs are:

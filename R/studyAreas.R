@@ -124,7 +124,9 @@ extractFMU <- function(fmus, name) {
 #' handled specially. A name that is not a tile but is an **ecoregion study-area group** of the
 #' crosswalk (see [build_studyarea_crosswalk()]) resolves to the union of its member FMA/TSA/FML
 #' polygons, looked up in `crosswalk`, and legacy single-FMA registry names ([LandWebStudyAreas])
-#' still resolve for back-compatibility. [prepStudyAreaTenures()] is the union of a tile's tenures.
+#' still resolve for back-compatibility, except that a crosswalk group whose tenures all lie outside
+#' the partition's jurisdictions (the Ontario groups) is an error. [prepStudyAreaTenures()] is the
+#' union of a tile's tenures.
 #'
 #' @param name A study-area group token (e.g. `"WesternAlbertaUpland"`), an Alberta
 #'   FMU name, `"random"`, or a legacy [LandWebStudyAreas] name.
@@ -145,7 +147,8 @@ prepStudyArea <- function(name, destinationPath, targetCRS = LandWebCRS, crosswa
     return(prepFMUs(destinationPath, targetCRS) |> extractFMU(name))
   }
   ## a tile of the partition of the LandWeb area (the whole-area study-area groups)
-  tiles <- studyAreaPartition(destinationPath, targetCRS)$tiles
+  part <- studyAreaPartition(destinationPath, targetCRS)
+  tiles <- part$tiles
   if (name %in% tiles[["group"]]) {
     tile <- tiles[tiles[["group"]] == name, ]
     return(sf::st_sf(studyAreaName = name, geometry = sf::st_geometry(tile)))
@@ -153,6 +156,17 @@ prepStudyArea <- function(name, destinationPath, targetCRS = LandWebCRS, crosswa
   ## a current ecoregion study-area GROUP: union the group's member FMAs.
   if (is.null(crosswalk)) {
     crosswalk <- studyAreaCrosswalk(destinationPath, targetCRS)
+  }
+  ## a current group whose tenures are all outside the partition's jurisdictions (the Ontario
+  ## groups) has no tile, and is not simulated: do not hand back its tenures instead
+  if (name %in% crosswalk[["group"]] && !name %in% part$crosswalk[["group"]]) {
+    stop(
+      "study area '",
+      name,
+      "' is outside the simulated jurisdictions: it has no tile in `studyAreaPartition()`, ",
+      "and all its tenures lie outside them.",
+      call. = FALSE
+    )
   }
   if (name %in% crosswalk[["group"]]) {
     return(.extractStudyAreaGroup(prepFMAs(destinationPath, targetCRS), name, crosswalk))

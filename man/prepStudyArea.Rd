@@ -46,5 +46,7 @@ and the untenured land of its ecoregion. Alberta FMU names and the \code{"random
 handled specially. A name that is not a tile but is an \strong{ecoregion study-area group} of the
 crosswalk (see \code{\link[=build_studyarea_crosswalk]{build_studyarea_crosswalk()}}) resolves to the union of its member FMA/TSA/FML
 polygons, looked up in \code{crosswalk}, and legacy single-FMA registry names (\link{LandWebStudyAreas})
-still resolve for back-compatibility. \code{\link[=prepStudyAreaTenures]{prepStudyAreaTenures()}} is the union of a tile's tenures.
+still resolve for back-compatibility, except that a crosswalk group whose tenures all lie outside
+the partition's jurisdictions (the Ontario groups) is an error. \code{\link[=prepStudyAreaTenures]{prepStudyAreaTenures()}} is the
+union of a tile's tenures.
 }

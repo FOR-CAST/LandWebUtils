@@ -305,7 +305,7 @@ test_that("an ecoregion over 120,000 km2 is one tile by default (no RAM-driven s
 ## A stand-in for the builder that counts its calls in `counter$n` and returns two tiles, with the
 ## attributes the real one sets. It has the real builder's formals, so the cache key sees the same
 ## parameters.
-counting_builder <- function(counter, over_cap = "B", dropped = NULL) {
+counting_builder <- function(counter, over_cap = "B", dropped = NULL, crs = part_crs) {
   if (is.null(dropped)) {
     dropped <- data.frame(fma_name = "D1", area_km2 = 12.5, tile = "A", stringsAsFactors = FALSE)
   }
@@ -320,7 +320,7 @@ counting_builder <- function(counter, over_cap = "B", dropped = NULL) {
         tenured = c(TRUE, FALSE),
         members = c("t1", ""),
         area_km2 = c(100, 100),
-        geometry = sfc_km(rect_km(0, 0, 10, 10), rect_km(10, 0, 20, 10))
+        geometry = sf::st_sfc(rect_km(0, 0, 10, 10), rect_km(10, 0, 20, 10), crs = crs)
       ),
       crosswalk = crosswalk
     )
@@ -508,4 +508,56 @@ test_that("the builder reports its largest untenured unit and whether the grid c
     run(50),
     "largest untenured unit before the grid cut: 100 km2 \\(X\\).*cut on the 5000 m grid"
   )
+})
+
+## ---- studyAreaPartition(): the cache key, atomic writes ----------------------------------------
+
+test_that("studyAreaPartition rebuilds when the target CRS changes", {
+  w <- mock_partition_world()
+  suppressMessages(studyAreaPartition(w$dir, 3400))
+  suppressMessages(studyAreaPartition(w$dir, 3400))
+  expect_identical(w$counter$n, 1L)
+  suppressMessages(studyAreaPartition(w$dir, 3857))
+  expect_identical(w$counter$n, 2L)
+})
+
+test_that("the real LandWebCRS survives the geopackage round trip", {
+  w <- mock_partition_world()
+  testthat::local_mocked_bindings(
+    build_studyarea_partition = counting_builder(w$counter, crs = sf::st_crs(LandWebCRS))
+  )
+  suppressMessages(studyAreaPartition(w$dir, LandWebCRS))
+  hit <- suppressMessages(studyAreaPartition(w$dir, LandWebCRS))
+  expect_identical(w$counter$n, 1L)
+  expect_true(sf::st_crs(hit$tiles) == sf::st_crs(LandWebCRS))
+})
+
+test_that("studyAreaPartition rebuilds when the package version changes", {
+  w <- mock_partition_world()
+  v <- "1.0.0"
+  testthat::local_mocked_bindings(.partitionVersion = function() v)
+  suppressMessages(studyAreaPartition(w$dir))
+  suppressMessages(studyAreaPartition(w$dir))
+  expect_identical(w$counter$n, 1L)
+  v <- "1.0.1"
+  suppressMessages(studyAreaPartition(w$dir))
+  expect_identical(w$counter$n, 2L)
+})
+
+test_that("studyAreaPartition leaves no temporary files and rebuilds an unreadable cache", {
+  w <- mock_partition_world()
+  suppressMessages(studyAreaPartition(w$dir))
+  expect_setequal(
+    setdiff(list.files(w$dir), basename(w$files)),
+    c("studyAreaPartition.gpkg", "studyAreaPartition.json")
+  )
+  ## a sidecar cut off mid-write, and then a damaged geopackage
+  writeLines("{\"inputs\": {", file.path(w$dir, "studyAreaPartition.json"))
+  expect_no_error(suppressMessages(studyAreaPartition(w$dir)))
+  expect_identical(w$counter$n, 2L)
+  writeLines("not a geopackage", file.path(w$dir, "studyAreaPartition.gpkg"))
+  expect_no_error(suppressMessages(studyAreaPartition(w$dir)))
+  expect_identical(w$counter$n, 3L)
+  expect_identical(suppressMessages(studyAreaPartition(w$dir))$tiles$group, c("A", "B"))
+  expect_identical(w$counter$n, 3L)
 })

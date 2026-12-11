@@ -102,3 +102,27 @@ test_that("prepStudyAreaTenures returns the group's tenures and the dropped ones
   expect_equal(as.numeric(sf::st_area(sa)) / 1e6, 100)
   expect_error(prepStudyAreaTenures("Nowhere", destinationPath = tempdir()), "no FMA polygons")
 })
+
+test_that("prepStudyArea stops for a group whose tenures all lie outside the jurisdictions", {
+  ## BigTroutLake is a current group, but its tenures are in Ontario: no tile, no crosswalk rows here
+  testthat::local_mocked_bindings(
+    studyAreaPartition = function(...) {
+      list(
+        tiles = partition_tiles(),
+        crosswalk = data.frame(group = "GroupA", fma_name = "FMA One", stringsAsFactors = FALSE)
+      )
+    },
+    studyAreaCrosswalk = function(...) {
+      data.frame(
+        group = c("GroupA", "BigTroutLake"),
+        fma_name = c("FMA One", "FMU Two"),
+        stringsAsFactors = FALSE
+      )
+    },
+    prepFMAs = function(...) stop("the Ontario tenures must not be read")
+  )
+  expect_error(
+    prepStudyArea("BigTroutLake", destinationPath = tempdir()),
+    "BigTroutLake.*outside the simulated jurisdictions"
+  )
+})

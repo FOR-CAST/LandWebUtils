@@ -873,9 +873,11 @@ build_studyarea_partition <- function(
 #' partition and keeps it under `destinationPath` as `studyAreaPartition.gpkg` (layer `tiles`) with a
 #' sidecar `studyAreaPartition.json`. The sidecar holds the md5 of every input file (the LTHFC maps,
 #' the tenure layer, the ecoregion, ecoprovince and ecodistrict layers and the province layer), every
-#' parameter, and the builder's attributes `over_cap` and `dropped_members`. A later call returns the
-#' cached partition when the files and parameters are the same, and rebuilds it when either differs.
-#' The cache does not see a change of the builder's code: pass `cache = FALSE` to rebuild after one.
+#' parameter, the target CRS, the version of this package (a fix to the builder changes the tiles),
+#' and the builder's attributes `over_cap` and `dropped_members`. A later call returns the cached
+#' partition when all of these are the same, and rebuilds it when any differs or the cache cannot be
+#' read. Both files are written under temporary names and renamed into place. Calls that start at the
+#' same time on a cold cache each build; build once before running branches in parallel.
 #'
 #' The inputs are:
 #'
@@ -913,20 +915,30 @@ studyAreaPartition <- function(
   params <- .partitionParams(jurisdictions, ...)
   gpkg <- file.path(destinationPath, "studyAreaPartition.gpkg")
   sidecar <- file.path(destinationPath, "studyAreaPartition.json")
-  key <- list(inputs = .partitionInputMd5(destinationPath), params = .partitionParamText(params))
+  key <- list(
+    inputs = .partitionInputMd5(destinationPath),
+    params = c(
+      .partitionParamText(params),
+      crs = sf::st_crs(targetCRS)$wkt,
+      LandWebUtils = .partitionVersion()
+    )
+  )
   if (cache && file.exists(gpkg) && file.exists(sidecar)) {
-    meta <- jsonlite::read_json(sidecar, simplifyVector = TRUE)
-    if (length(key$inputs) && .sameKey(meta, key)) {
-      return(.readPartition(
-        gpkg,
-        meta,
-        .partitionCrosswalk(destinationPath, targetCRS, params$jurisdictions)
-      ))
+    ## a sidecar or geopackage that cannot be read (a write cut off, or another process writing)
+    ## is a cache that does not match
+    meta <- tryCatch(jsonlite::read_json(sidecar, simplifyVector = TRUE), error = function(e) NULL)
+    if (!is.null(meta) && length(key$inputs) && .sameKey(meta, key)) {
+      crosswalk <- .partitionCrosswalk(destinationPath, targetCRS, params$jurisdictions)
+      hit <- tryCatch(.readPartition(gpkg, meta, crosswalk), error = function(e) NULL)
+      if (!is.null(hit)) {
+        return(hit)
+      }
     }
     message(
       "The cached study-area partition at '",
       gpkg,
-      "' was built from other input files or parameters; rebuilding."
+      "' was built from other input files, parameters, CRS or package version, or cannot be read; ",
+      "rebuilding."
     )
   }
   inputs <- .partitionInputs(destinationPath, targetCRS, params$jurisdictions)
@@ -1014,8 +1026,20 @@ studyAreaPartition <- function(
     identical(params, key$params)
 }
 
+## The installed version of this package: part of the cache key, since a fix to the builder changes
+## the tiles built from the same inputs.
+.partitionVersion <- function() {
+  as.character(utils::packageVersion("LandWebUtils"))
+}
+
+## Both files are written under temporary names beside the cache and renamed into place, the
+## geopackage first and the sidecar last, so a reader never sees a file half written and the sidecar
+## names a geopackage that is whole. (Parallel callers may still each build; the last rename wins.)
 .writePartition <- function(out, gpkg, sidecar, key) {
-  sf::st_write(out$tiles, gpkg, layer = "tiles", delete_dsn = TRUE, quiet = TRUE)
+  tmpGpkg <- tempfile("studyAreaPartition-", dirname(gpkg), ".gpkg")
+  tmpSidecar <- tempfile("studyAreaPartition-", dirname(sidecar), ".json")
+  on.exit(unlink(c(tmpGpkg, tmpSidecar)), add = TRUE)
+  sf::st_write(out$tiles, tmpGpkg, layer = "tiles", quiet = TRUE)
   jsonlite::write_json(
     list(
       inputs = as.list(key$inputs),
@@ -1023,11 +1047,12 @@ studyAreaPartition <- function(
       over_cap = as.character(attr(out, "over_cap")),
       dropped_members = as.list(attr(out, "dropped_members"))
     ),
-    sidecar,
+    tmpSidecar,
     auto_unbox = TRUE,
     pretty = TRUE,
     na = "null"
   )
+  stopifnot(file.rename(tmpGpkg, gpkg), file.rename(tmpSidecar, sidecar))
   invisible(sidecar)
 }
 
