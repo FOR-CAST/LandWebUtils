@@ -151,3 +151,61 @@ test_that("a crosswalk eco_unit missing from eco is an error", {
   )
   expect_error(run_partition(inputs), "not in `eco\\$REGION_NAM`: .X Region.")
 })
+
+test_that("a far piece of an ecoregion does not push the rest over the cap", {
+  ## Z is a 19 x 10 km block (190 km2) plus a 1 x 10 km piece 50 km away; cap 120. Seeding the far
+  ## piece would leave all 190 km2 of the block to the other part.
+  z <- list(rect_km(0, 0, 19, 10), rect_km(69, 0, 70, 10))
+  inputs <- list(
+    area = sfc_km(c(z, list(rect_km(0, 30, 10, 40)))),
+    eco = eco_layer(c("Z", "Z", "Q"), c(z, list(rect_km(0, 30, 10, 40)))),
+    tenures = tenure_layer("TQ", list(rect_km(0, 30, 5, 35))),
+    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
+    districts = district_grid(0, 0, 70, 40, 5)
+  )
+  tiles <- run_partition(inputs, cap_km2 = 120, min_km2 = 5)$out$tiles
+  expect_true(all(tiles$area_km2[tiles$eco_unit == "Z"] <= 120))
+})
+
+test_that("a piece over the cap splits on its own and the rest is packed beside it", {
+  ## W is a 130 km2 piece and a 70 km2 piece, apart, in 1 km districts; cap 120. The big piece
+  ## splits in two (about 65 km2 each); the small one fits beside neither, so it is a third part.
+  w <- list(rect_km(0, 0, 13, 10), rect_km(30, 0, 37, 10))
+  inputs <- list(
+    area = sfc_km(c(w, list(rect_km(0, 30, 10, 40)))),
+    eco = eco_layer(c("W", "W", "Q"), c(w, list(rect_km(0, 30, 10, 40)))),
+    tenures = tenure_layer("TQ", list(rect_km(0, 30, 5, 35))),
+    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
+    districts = district_grid(0, 0, 40, 40, 1)
+  )
+  tiles <- run_partition(inputs, cap_km2 = 120, min_km2 = 5)$out$tiles
+  expect_length(tiles$group[tiles$eco_unit == "W"], 3L)
+  expect_true(all(tiles$area_km2[tiles$eco_unit == "W"] < 120))
+})
+
+test_that("an ecoregion under the cap stays one tile, however many pieces it has", {
+  ## V is three separate pieces (40, 20 and 20 km2), the middle one holding V's tenure set
+  v <- list(rect_km(0, 0, 8, 5), rect_km(20, 0, 24, 5), rect_km(40, 0, 44, 5))
+  inputs <- list(
+    area = sfc_km(v),
+    eco = eco_layer(c("V", "V", "V"), v),
+    tenures = tenure_layer("TV", list(rect_km(20, 0, 22, 5))),
+    crosswalk = partition_crosswalk("TV", "V", "V"),
+    districts = district_grid(0, 0, 45, 5, 5)
+  )
+  tiles <- run_partition(inputs, cap_km2 = 120, min_km2 = 5)$out$tiles
+  expect_identical(tiles$group, "V")
+})
+
+test_that("tiles over the cap are warned about and named in attr(, \"over_cap\")", {
+  ## G's tenure set is 150 km2, over the 120 km2 cap, and cannot be split
+  inputs <- list(
+    area = sfc_km(rect_km(0, 0, 20, 10)),
+    eco = eco_layer("G", list(rect_km(0, 0, 20, 10))),
+    tenures = tenure_layer("TG", list(rect_km(0, 0, 15, 10))),
+    crosswalk = partition_crosswalk("TG", "G", "G"),
+    districts = district_grid(0, 0, 20, 10, 5)
+  )
+  expect_warning(p <- run_partition(inputs, cap_km2 = 120, min_km2 = 5), "over `cap_km2`")
+  expect_identical(attr(p$out, "over_cap"), "G")
+})

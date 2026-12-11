@@ -55,6 +55,8 @@ A list:
 (the set's \code{name_short}s, sorted and joined by \code{", "}; \code{""} if none) and \code{area_km2};
 \item \code{crosswalk}: the input \code{crosswalk}, unchanged, so tenure membership is the same.
 }
+
+Its attribute \code{"over_cap"} holds the names of tiles over \code{cap_km2} (\code{character(0)} if none).
 }
 \description{
 Builds the study-area groups ("tiles") that together cover the whole LandWeb area. Each tile is
@@ -68,21 +70,28 @@ cell of the target is in exactly one tile.
 \details{
 Each ecoregion's untenured land is cut into units along the \code{districts} lines (and, for a unit over
 \code{max_unit_km2}, along a \code{grid_m} grid anchored at the CRS origin), and each tenure set is one unit.
-An ecoregion whose units total more than \code{cap_km2} is split into \code{k = ceiling(total / cap_km2)}
-parts by region growing:
+An ecoregion whose units total \code{cap_km2} or less (with at most one tenure set) is one part, however
+many separate pieces it has. A larger one is divided piece by piece, a piece being a set of units
+joined by shared borders (not just corners):
 \enumerate{
-\item Seeds: the tenure-set unit, then the unit whose centroid is farthest from the seeds already
-chosen, until there are \code{k}. (Without a tenure set, the first seed is the unit farthest from the
-ecoregion's centre.) Only units in a connected piece of at least \code{min_km2} can be seeds.
-\item Growth: the smallest part that still has an unassigned neighbour takes the one whose centroid is
-nearest its own (area-weighted) centroid; repeat. Neighbours share a border, not just a corner.
-\item Units growth never reaches (islands, separate pieces of the ecoregion) go, each connected piece
-whole, to the part that owns the unit with the nearest centroid.
+\item A piece over \code{cap_km2}, or holding a tenure set, is split on its own into
+\code{k = ceiling(area / cap_km2)} contiguous parts (at least one per tenure set in it) by region
+growing. Seeds: its tenure-set units, then the unit whose centroid is farthest from the seeds
+already chosen, until there are \code{k} (without a tenure set, the first seed is the unit farthest
+from the piece's centre). Growth: the smallest part that still has an unassigned neighbour
+takes the one whose centroid is nearest its own (area-weighted) centroid, until the piece is
+used up. Pieces with tenure sets are done first.
+\item The other pieces, \code{cap_km2} or less and untenured (islands included), are packed largest first:
+each goes whole to the nearest part of the ecoregion (by unit centroids) that it fits beside
+within \code{cap_km2}, or else starts a new part.
 }
 
+So no untenured part is over \code{cap_km2} before merging, unless region growing boxes a part in.
 An untenured part under \code{min_km2} is then merged into the part that its 1 km buffer overlaps most
 (the one it shares most border with; the nearest part if none is within 1 km), smallest first. A
-tenure-set part is never merged away: it keeps its name and may only absorb small parts.
+tenure-set part is never merged away: it keeps its name and may only absorb small parts. Tiles
+still over \code{cap_km2} after that (a tenure set larger than the cap, a merge, a boxed-in part) are
+listed in a warning and returned in \code{attr(, "over_cap")}.
 
 Names: a tenure-set part keeps its current group name; the ecoregion's other parts are its name
 token (the name without spaces or punctuation, as for crosswalk groups) numbered from 2. In an

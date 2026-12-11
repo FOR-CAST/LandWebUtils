@@ -10,20 +10,27 @@
 #'
 #' Each ecoregion's untenured land is cut into units along the `districts` lines (and, for a unit over
 #' `max_unit_km2`, along a `grid_m` grid anchored at the CRS origin), and each tenure set is one unit.
-#' An ecoregion whose units total more than `cap_km2` is split into `k = ceiling(total / cap_km2)`
-#' parts by region growing:
+#' An ecoregion whose units total `cap_km2` or less (with at most one tenure set) is one part, however
+#' many separate pieces it has. A larger one is divided piece by piece, a piece being a set of units
+#' joined by shared borders (not just corners):
 #'
-#' 1. Seeds: the tenure-set unit, then the unit whose centroid is farthest from the seeds already
-#'    chosen, until there are `k`. (Without a tenure set, the first seed is the unit farthest from the
-#'    ecoregion's centre.) Only units in a connected piece of at least `min_km2` can be seeds.
-#' 2. Growth: the smallest part that still has an unassigned neighbour takes the one whose centroid is
-#'    nearest its own (area-weighted) centroid; repeat. Neighbours share a border, not just a corner.
-#' 3. Units growth never reaches (islands, separate pieces of the ecoregion) go, each connected piece
-#'    whole, to the part that owns the unit with the nearest centroid.
+#' 1. A piece over `cap_km2`, or holding a tenure set, is split on its own into
+#'    `k = ceiling(area / cap_km2)` contiguous parts (at least one per tenure set in it) by region
+#'    growing. Seeds: its tenure-set units, then the unit whose centroid is farthest from the seeds
+#'    already chosen, until there are `k` (without a tenure set, the first seed is the unit farthest
+#'    from the piece's centre). Growth: the smallest part that still has an unassigned neighbour
+#'    takes the one whose centroid is nearest its own (area-weighted) centroid, until the piece is
+#'    used up. Pieces with tenure sets are done first.
+#' 2. The other pieces, `cap_km2` or less and untenured (islands included), are packed largest first:
+#'    each goes whole to the nearest part of the ecoregion (by unit centroids) that it fits beside
+#'    within `cap_km2`, or else starts a new part.
 #'
+#' So no untenured part is over `cap_km2` before merging, unless region growing boxes a part in.
 #' An untenured part under `min_km2` is then merged into the part that its 1 km buffer overlaps most
 #' (the one it shares most border with; the nearest part if none is within 1 km), smallest first. A
-#' tenure-set part is never merged away: it keeps its name and may only absorb small parts.
+#' tenure-set part is never merged away: it keeps its name and may only absorb small parts. Tiles
+#' still over `cap_km2` after that (a tenure set larger than the cap, a merge, a boxed-in part) are
+#' listed in a warning and returned in `attr(, "over_cap")`.
 #'
 #' Names: a tenure-set part keeps its current group name; the ecoregion's other parts are its name
 #' token (the name without spaces or punctuation, as for crosswalk groups) numbered from 2. In an
@@ -57,6 +64,8 @@
 #'     (the set's `name_short`s, sorted and joined by `", "`; `""` if none) and `area_km2`;
 #'   - `crosswalk`: the input `crosswalk`, unchanged, so tenure membership is the same.
 #'
+#'   Its attribute `"over_cap"` holds the names of tiles over `cap_km2` (`character(0)` if none).
+#'
 #' @export
 build_studyarea_partition <- function(
   area,
@@ -89,10 +98,28 @@ build_studyarea_partition <- function(
     nrow(land),
     nrow(sets)
   ))
-  units$part <- .splitEcoregions(units, cap_km2, min_km2)
+  units$part <- .splitEcoregions(units, cap_km2)
   parts <- .mergeSmallParts(.partGeoms(units), min_km2)
   parts$group <- .nameParts(parts$eco, parts$set)
-  list(tiles = .partitionTiles(parts, crosswalk), crosswalk = crosswalk)
+  out <- list(tiles = .partitionTiles(parts, crosswalk), crosswalk = crosswalk)
+  attr(out, "over_cap") <- .tilesOverCap(out$tiles, cap_km2)
+  out
+}
+
+## Names of the tiles over `cap_km2`, with a warning listing them.
+.tilesOverCap <- function(tiles, cap_km2) {
+  over <- tiles$area_km2 > cap_km2
+  if (any(over)) {
+    warning(
+      sum(over),
+      " tile(s) over `cap_km2` (",
+      cap_km2,
+      " km2): ",
+      paste(sprintf("%s (%.0f km2)", tiles$group[over], tiles$area_km2[over]), collapse = ", "),
+      call. = FALSE
+    )
+  }
+  tiles$group[over]
 }
 
 .checkPartitionArgs <- function(eco, crosswalk, eco_field) {
@@ -259,39 +286,92 @@ build_studyarea_partition <- function(
   u
 }
 
-## A part number for every unit, unique across ecoregions, numbered in seed order within each.
-.splitEcoregions <- function(units, cap_km2, min_km2) {
+## A part number for every unit, unique across ecoregions, numbered in creation order within each.
+.splitEcoregions <- function(units, cap_km2) {
   part <- integer(nrow(units))
   offset <- 0L
   for (e in sort(unique(units$eco), method = "radix")) {
     i <- which(units$eco == e)
-    p <- .splitEcoregion(units[i, ], e, cap_km2, min_km2)
+    p <- .splitEcoregion(units[i, ], e, cap_km2)
     part[i] <- p + offset
     offset <- offset + max(p)
   }
   part
 }
 
-.splitEcoregion <- function(u, name, cap_km2, min_km2) {
+## The parts of one ecoregion's units: one part when they fit under the cap (with at most one tenure
+## set); otherwise its pieces (units joined by shared borders) are split or packed.
+.splitEcoregion <- function(u, name, cap_km2) {
   a <- u$area
-  fixed <- which(!is.na(u$set))
-  k <- max(ceiling(sum(a) / cap_km2), length(fixed), 1L)
-  if (k == 1L) {
+  isSet <- !is.na(u$set)
+  if (sum(a) <= cap_km2 && sum(isSet) <= 1L) {
     return(rep(1L, length(a)))
   }
   xy <- cbind(u$x, u$y)
   adj <- .unitAdjacency(u)
-  seeds <- .pickSeeds(k, a, xy, adj, fixed, min_km2)
-  part <- .assignIslands(.growParts(a, xy, adj, seeds), xy, adj)
+  piece <- .components(adj)
+  part <- .splitPieces(a, xy, adj, piece, isSet, cap_km2)
+  part <- .packPieces(part, a, xy, piece, cap_km2)
   message(sprintf(
-    "split %s (%.0f km2, %d units) into %d parts: %s km2",
+    "split %s (%.0f km2, %d units in %d pieces) into %d parts: %s km2",
     name,
     sum(a),
     length(a),
-    length(seeds),
+    max(piece),
+    max(part),
     paste(round(tapply(a, part, sum)), collapse = "/")
   ))
   part
+}
+
+## Split each piece over `cap_km2`, or holding a tenure set, on its own into
+## `ceiling(area / cap_km2)` parts (at least one per set) by region growing; pieces with sets first,
+## then the largest. Units of the other pieces stay `NA`.
+.splitPieces <- function(a, xy, adj, piece, isSet, cap_km2) {
+  pieceArea <- as.vector(tapply(a, piece, sum))
+  nSets <- as.vector(tapply(isSet, piece, sum))
+  todo <- which(pieceArea > cap_km2 | nSets > 0L)
+  todo <- todo[order(-nSets[todo], -pieceArea[todo])]
+  part <- rep(NA_integer_, length(a))
+  for (p in todo) {
+    m <- which(piece == p)
+    k <- max(ceiling(pieceArea[p] / cap_km2), nSets[p], 1L)
+    seeds <- .pickSeeds(k, a[m], xy[m, , drop = FALSE], which(isSet[m]))
+    grown <- .growParts(a[m], xy[m, , drop = FALSE], lapply(adj[m], match, m), seeds)
+    ## a piece is connected, so growth reaches all of it
+    stopifnot(!anyNA(grown))
+    part[m] <- grown + max(c(0L, part), na.rm = TRUE)
+  }
+  part
+}
+
+## Pack the pieces not yet in a part (untenured, `cap_km2` or less), largest first: each goes whole to
+## the nearest part it fits beside within `cap_km2`, or else starts a new part.
+.packPieces <- function(part, a, xy, piece, cap_km2) {
+  pieceArea <- as.vector(tapply(a, piece, sum))
+  left <- unique(piece[is.na(part)])
+  for (p in left[order(-pieceArea[left])]) {
+    m <- which(piece == p)
+    part[m] <- .nearestPartWithRoom(part, a, xy, m, cap_km2)
+  }
+  part
+}
+
+## The part, among those that units `m` fit beside within `cap_km2`, owning the unit whose centroid is
+## nearest any of theirs; a new part number if none has room.
+.nearestPartWithRoom <- function(part, a, xy, m, cap_km2) {
+  done <- which(!is.na(part))
+  room <- integer(0)
+  if (length(done)) {
+    partArea <- tapply(a[done], part[done], sum)
+    room <- as.integer(names(partArea))[partArea + sum(a[m]) <= cap_km2]
+  }
+  if (!length(room)) {
+    return(max(c(0L, part), na.rm = TRUE) + 1L)
+  }
+  cand <- done[part[done] %in% room]
+  d <- Reduce(pmin, lapply(m, function(i) .dist2(xy[cand, , drop = FALSE], xy[i, ])))
+  part[cand[which.min(d)]]
 }
 
 ## Neighbours of each unit: units whose shared border is longer than about `4 * tol` (a 1 m buffer
@@ -314,12 +394,11 @@ build_studyarea_partition <- function(
   lapply(unname(split(j, factor(i, levels = seq_len(n)))), function(x) sort(unique(x)))
 }
 
-## Connected components of the units in `members`, by `adj`; `NA` for units not in `members`.
-.components <- function(adj, members = seq_along(adj)) {
+## Connected components (numbered 1, 2, ...) of the units, by `adj`.
+.components <- function(adj) {
   comp <- rep(NA_integer_, length(adj))
-  inSet <- seq_along(adj) %in% members
   id <- 0L
-  for (s in members) {
+  for (s in seq_along(adj)) {
     if (!is.na(comp[s])) {
       next
     }
@@ -329,7 +408,7 @@ build_studyarea_partition <- function(
     while (length(queue)) {
       nb <- adj[[queue[1L]]]
       queue <- queue[-1L]
-      nb <- nb[inSet[nb] & is.na(comp[nb])]
+      nb <- nb[is.na(comp[nb])]
       comp[nb] <- id
       queue <- c(queue, nb)
     }
@@ -341,24 +420,16 @@ build_studyarea_partition <- function(
   (m[, 1] - p[1])^2 + (m[, 2] - p[2])^2
 }
 
-## Seeds: the tenure-set units (`fixed`), then farthest-point picks among unit centroids until `k`.
-## Only units in a connected piece of at least `min_km2` are candidates, so a seed is never an island
-## that could not grow.
-.pickSeeds <- function(k, a, xy, adj, fixed, min_km2) {
-  comp <- .components(adj)
-  compArea <- as.vector(tapply(a, comp, sum))
-  cand <- which(compArea[comp] >= min_km2)
-  if (!length(cand)) {
-    cand <- seq_along(a)
-  }
+## Seeds within one piece: its tenure-set units (`fixed`), then farthest-point picks among unit
+## centroids until `k`; without a set, the first seed is the unit farthest from the piece's centre.
+.pickSeeds <- function(k, a, xy, fixed) {
   seeds <- fixed
   if (!length(seeds)) {
-    ctr <- colSums(xy * a) / sum(a)
-    seeds <- cand[which.max(.dist2(xy[cand, , drop = FALSE], ctr))]
+    seeds <- which.max(.dist2(xy, colSums(xy * a) / sum(a)))
   }
   dmin <- Reduce(pmin, lapply(seeds, function(s) .dist2(xy, xy[s, ])))
   repeat {
-    pool <- setdiff(cand, seeds)
+    pool <- setdiff(seq_along(a), seeds)
     if (length(seeds) >= k || !length(pool)) {
       break
     }
@@ -391,30 +462,6 @@ build_studyarea_partition <- function(
     pa[p] <- pa[p] + a[u]
     sw[p, ] <- sw[p, ] + xy[u, ] * a[u]
     frontier[[p]] <- unique(c(frontier[[p]], adj[[u]]))
-  }
-  part
-}
-
-## Units growth never reached go, each connected piece whole, to the part owning the unit whose
-## centroid is nearest any of the piece's.
-.assignIslands <- function(part, xy, adj) {
-  left <- which(is.na(part))
-  if (!length(left)) {
-    return(part)
-  }
-  done <- which(!is.na(part))
-  comp <- .components(adj, left)
-  for (cid in unique(comp[left])) {
-    m <- left[comp[left] == cid]
-    d <- vapply(
-      m,
-      function(i) {
-        dd <- .dist2(xy[done, , drop = FALSE], xy[i, ])
-        c(min(dd), which.min(dd))
-      },
-      numeric(2)
-    )
-    part[m] <- part[done[d[2L, which.min(d[1L, ])]]]
   }
   part
 }
