@@ -169,7 +169,9 @@ tenure lines), smallest first; one with no neighbour joins the nearest group.
 tenure counts as its dominant ecoregion), largest first, at most three. One ecoregion gives
 its token. For several, trailing words they all share are written once after their distinct
 leading parts (Peace and Wabasca Lowland: \code{PeaceWabascaLowland}), and leading parts that are
-all directions are dropped (Eastern and Western Continental Ranges: \code{ContinentalRanges});
+all directions are dropped (Eastern and Western Continental Ranges: \code{ContinentalRanges}), as
+are all of them when one name is the shared part itself (Hudson Bay Lowland and Coastal Hudson
+Bay Lowland: \code{HudsonBayLowland});
 otherwise their tokens are joined (\code{AspenParklandBorealTransition}). Over 40 characters, the
 smallest named ecoregion is dropped. A group holding exactly one tenure set, whole, and no
 other tenure keeps the set's name when that is the name its regions give. The province (the

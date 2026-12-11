@@ -253,6 +253,11 @@ test_that("a group of several ecoregions is named after those holding a fifth of
     .regionName(c("Selwyn Lake Upland" = 70, "Kazan River Upland" = 30)),
     "SelwynLakeKazanRiverUpland"
   )
+  ## a name that is the shared tail of another is the general one
+  expect_identical(
+    .regionName(c("Hudson Bay Lowland" = 60, "Coastal Hudson Bay Lowland" = 40)),
+    "HudsonBayLowland"
+  )
   ## leading words that are only directions are dropped when the rest is shared
   expect_identical(
     .regionName(c("Eastern Continental Ranges" = 55, "Western Continental Ranges" = 45)),

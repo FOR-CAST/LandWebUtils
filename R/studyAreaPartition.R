@@ -56,7 +56,9 @@
 #'    tenure counts as its dominant ecoregion), largest first, at most three. One ecoregion gives
 #'    its token. For several, trailing words they all share are written once after their distinct
 #'    leading parts (Peace and Wabasca Lowland: `PeaceWabascaLowland`), and leading parts that are
-#'    all directions are dropped (Eastern and Western Continental Ranges: `ContinentalRanges`);
+#'    all directions are dropped (Eastern and Western Continental Ranges: `ContinentalRanges`), as
+#'    are all of them when one name is the shared part itself (Hudson Bay Lowland and Coastal Hudson
+#'    Bay Lowland: `HudsonBayLowland`);
 #'    otherwise their tokens are joined (`AspenParklandBorealTransition`). Over 40 characters, the
 #'    smallest named ecoregion is dropped. A group holding exactly one tenure set, whole, and no
 #'    other tenure keeps the set's name when that is the name its regions give. The province (the
@@ -1315,15 +1317,16 @@ build_studyarea_partition <- function(
 ## Ecoregion names joined into one token: trailing words all share written once after the distinct
 ## leading parts ("Peace Lowland", "Wabasca Lowland" -> "PeaceWabascaLowland"), the leading parts
 ## dropped when they are all directions ("Eastern/Western Continental Ranges" ->
-## "ContinentalRanges"); else the names' tokens one after another.
+## "ContinentalRanges") or when one name is the shared part itself ("Hudson Bay Lowland", "Coastal
+## Hudson Bay Lowland" -> "HudsonBayLowland"); else the names' tokens one after another.
 .joinRegionNames <- function(x) {
   words <- lapply(strsplit(x, "[[:space:]-]+"), .groupToken)
   if (length(words) == 1L) {
     return(paste(words[[1L]], collapse = ""))
   }
-  ## the longest run of trailing words that every name shares, leaving each a leading word
+  ## the longest run of trailing words that every name shares
   k <- 0L
-  while (all(lengths(words) > k + 1L)) {
+  while (all(lengths(words) > k)) {
     last <- vapply(words, function(w) w[length(w) - k], character(1))
     if (length(unique(last)) != 1L) {
       break
@@ -1336,7 +1339,9 @@ build_studyarea_partition <- function(
   shared <- paste(utils::tail(words[[1L]], k), collapse = "")
   leads <- lapply(words, function(w) w[seq_len(length(w) - k)])
   directions <- c("Eastern", "Western", "Northern", "Southern", "Central")
-  if (all(vapply(leads, function(w) all(w %in% directions), logical(1)))) {
+  if (
+    any(lengths(leads) == 0L) || all(vapply(leads, function(w) all(w %in% directions), logical(1)))
+  ) {
     return(shared)
   }
   paste0(paste(unlist(leads), collapse = ""), shared)
