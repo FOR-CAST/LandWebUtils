@@ -1,5 +1,7 @@
 # LandWebUtils (development version)
 
+* New `prepEcodistrictLayer()` reads the AAFC national ecodistrict layer (column `ECODISTRIC`) beside `prepEcoregionLayer()` and `prepEcoprovinceLayer()`, as the unit along which oversized ecoregion groups are split.
+
 * `landweb_lthfc()` adds the areas of the earlier v8c fire-cycle map that v10 lacks (northern Manitoba, the Northwest Territories, Nunavut, British Columbia, Yukon and Ontario, about 139,000 km^2), with v8c's fire cycles, so the LandWeb area covers them. The result has a new `source` column (`"v10"` or `"v8c"`); pieces under 1 km^2 are dropped as linework differences, and `addBack = FALSE` returns v10 alone. A source file with no coordinate reference system is now an error naming the file.
 
 * `plotFMA()` and `plotLandWeb()` write their PNGs with `ragg::agg_png()`. The base-graphics map was drawn with `grDevices::png()`, whose cairo or Xlib device is slower; the ggplot version already got `ragg` from `ggsave()` whenever it was installed, and now names it, so a missing `ragg` fails instead of quietly falling back. Adds `ragg` to `Imports`.

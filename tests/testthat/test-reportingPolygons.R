@@ -800,3 +800,24 @@ test_that("the read filter is the study area, widened, in the source's CRS", {
     expect_true(terra::relate(f, terra::project(sa, "EPSG:4326"), "covers")[1, 1])
   }
 })
+
+test_that("prepEcodistrictLayer reads the AAFC ecodistricts from Ecodistricts/", {
+  ## shapefile field names stop at 10 characters: the national layer's is ECODISTRIC
+  eco <- sf::st_sf(
+    ECODISTRIC = c(1L, 2L),
+    geometry = sf::st_sfc(square(0, 0, 10), square(10, 0, 10), crs = 3400)
+  )
+  dest <- withr::local_tempdir()
+  dir.create(file.path(dest, "Ecodistricts"))
+  sf::st_write(eco, file.path(dest, "Ecodistricts", "ecodistricts.shp"), quiet = TRUE)
+  testthat::local_mocked_bindings(
+    download_once = function(...) invisible(NULL),
+    archive_extract_once = function(...) invisible(NULL),
+    .package = "workflowtools"
+  )
+  out <- prepEcodistrictLayer(dest)
+  expect_s3_class(out, "sf")
+  expect_equal(nrow(out), 2L)
+  expect_contains(names(out), "ECODISTRIC")
+  expect_true(sf::st_crs(out) == sf::st_crs(LandWebCRS))
+})

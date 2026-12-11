@@ -6,6 +6,7 @@
 \alias{prepANSRs}
 \alias{prepEcoregionLayer}
 \alias{prepEcoprovinceLayer}
+\alias{prepEcodistrictLayer}
 \title{Prepare reporting polygons}
 \usage{
 prepFMAs(destinationPath, targetCRS = LandWebCRS)
@@ -17,6 +18,8 @@ prepANSRs(destinationPath, targetCRS = LandWebCRS)
 prepEcoregionLayer(destinationPath, targetCRS = LandWebCRS)
 
 prepEcoprovinceLayer(destinationPath, targetCRS = LandWebCRS)
+
+prepEcodistrictLayer(destinationPath, targetCRS = LandWebCRS)
 }
 \arguments{
 \item{destinationPath}{character specifying path to destination directory}

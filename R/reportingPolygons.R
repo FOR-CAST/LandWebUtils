@@ -60,6 +60,17 @@ prepEcoprovinceLayer <- function(destinationPath, targetCRS = LandWebCRS) {
   )
 }
 
+#' @export
+#' @rdname prepReportingPolygons
+prepEcodistrictLayer <- function(destinationPath, targetCRS = LandWebCRS) {
+  .prepUrlVector(
+    "https://sis.agr.gc.ca/cansis/nsdb/ecostrat/district/ecodistrict_shp.zip",
+    destinationPath,
+    targetCRS,
+    subdir = "Ecodistricts"
+  )
+}
+
 ## Filesystem-safe slug for generated directory/file names. NB: deliberately NOT
 ## `make.names()`, which maps spaces to DOTS ("National Ecozones" ->
 ## "National.Ecozones"); dot-laden names are awkward on Windows (and for Windows
