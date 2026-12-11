@@ -67,7 +67,9 @@ joined by \code{", "}; \code{""} if none) and \code{area_km2};
 \item \code{crosswalk}: the input \code{crosswalk}, unchanged, so tenure membership is the same.
 }
 
-Its attribute \code{"over_cap"} holds the names of tiles over \code{cap_km2} (\code{character(0)} if none).
+Its attribute \code{"over_cap"} holds the names of tiles over \code{cap_km2} (\code{character(0)} if none),
+and \code{"dropped_members"} a \code{data.frame} of the tenures the crosswalk dropped, kept whole:
+\code{fma_name}, \code{area_km2} and the \code{tile} each went to (no rows if none).
 }
 \description{
 Builds the study-area groups ("tiles") that together cover the whole LandWeb area. Each tile is
@@ -79,6 +81,14 @@ into another ecoregion. Tiles overlap only where tenures of different groups ove
 cell of the target is in exactly one tile.
 }
 \details{
+No tenure is ever split, so each tenure's results come from one simulation. Every tenure with a
+member identity (as in \code{\link[=build_studyarea_crosswalk]{build_studyarea_crosswalk()}}) is kept whole, including those the crosswalk
+dropped (under its \code{min_area_km2}). A dropped tenure that overlaps a tenure set (by more than
+0.01 km^2) joins the set it overlaps most; any other is one uncuttable unit of the ecoregion
+holding most of its area. Tenure polygons with no member identity are untenured land and are
+listed in a message. Before returning, the builder checks that every tenure lies whole in its
+tile (to 0.01 km^2) and stops otherwise.
+
 Each ecoregion's untenured land is cut into units along the \code{districts} lines (and, for a unit over
 \code{max_unit_km2}, along a \code{grid_m} grid anchored at the CRS origin), and each tenure set is one unit.
 An ecoregion whose units total \code{cap_km2} or less (with at most one tenure set) is one part, however

@@ -8,6 +8,14 @@
 #' into another ecoregion. Tiles overlap only where tenures of different groups overlap; every other
 #' cell of the target is in exactly one tile.
 #'
+#' No tenure is ever split, so each tenure's results come from one simulation. Every tenure with a
+#' member identity (as in [build_studyarea_crosswalk()]) is kept whole, including those the crosswalk
+#' dropped (under its `min_area_km2`). A dropped tenure that overlaps a tenure set (by more than
+#' 0.01 km^2) joins the set it overlaps most; any other is one uncuttable unit of the ecoregion
+#' holding most of its area. Tenure polygons with no member identity are untenured land and are
+#' listed in a message. Before returning, the builder checks that every tenure lies whole in its
+#' tile (to 0.01 km^2) and stops otherwise.
+#'
 #' Each ecoregion's untenured land is cut into units along the `districts` lines (and, for a unit over
 #' `max_unit_km2`, along a `grid_m` grid anchored at the CRS origin), and each tenure set is one unit.
 #' An ecoregion whose units total `cap_km2` or less (with at most one tenure set) is one part, however
@@ -77,7 +85,9 @@
 #'     joined by `", "`; `""` if none) and `area_km2`;
 #'   - `crosswalk`: the input `crosswalk`, unchanged, so tenure membership is the same.
 #'
-#'   Its attribute `"over_cap"` holds the names of tiles over `cap_km2` (`character(0)` if none).
+#'   Its attribute `"over_cap"` holds the names of tiles over `cap_km2` (`character(0)` if none),
+#'   and `"dropped_members"` a `data.frame` of the tenures the crosswalk dropped, kept whole:
+#'   `fma_name`, `area_km2` and the `tile` each went to (no rows if none).
 #'
 #' @export
 build_studyarea_partition <- function(
@@ -111,28 +121,35 @@ build_studyarea_partition <- function(
     )
   }
   dom <- .partitionDomain(area)
-  sets <- .tenureSetUnits(tenures, crosswalk, terra::crs(dom))
-  ecoV <- .ecoregionsNear(eco, eco_field, exclude, dom, sets)
+  members <- .tenureMembers(tenures, crosswalk, terra::crs(dom))
+  ecoV <- .ecoregionsNear(eco, eco_field, exclude, dom, members)
+  members <- .placeDroppedMembers(members, ecoV)
+  sets <- .tenureSetUnits(members, crosswalk)
   .reportUncovered(dom, ecoV)
   ecoInDom <- terra::intersect(ecoV, dom)
   ecoProv <- .ecoregionProvinces(ecoInDom, ecoprovinces, ecoprovince_field)
-  land <- .untenuredLand(ecoInDom, exclude, terra::aggregate(sets))
+  land <- .untenuredLand(ecoInDom, exclude, terra::aggregate(members))
   land <- .cutOnGrid(.cutByDistricts(land, districts), max_unit_km2, grid_m)
-  units <- .partitionUnits(land, sets)
+  units <- .partitionUnits(land, sets, members[is.na(members$set), ])
   message(sprintf(
-    "partition: %d units (%d untenured pieces, %d tenure sets)",
+    "partition: %d units (%d untenured pieces, %d tenure sets, %d other tenures)",
     nrow(units),
     nrow(land),
-    nrow(sets)
+    nrow(sets),
+    sum(is.na(members$set))
   ))
   units$part <- .splitEcoregions(units, cap_km2)
   parts <- .partGeoms(units)
   parts$prov <- unname(ecoProv[parts$eco])
-  parts <- .mergeSmallParts(parts, min_km2)
+  merged <- .mergeSmallParts(parts, min_km2)
+  parts <- merged$parts
   parts$group <- .nameParts(parts$eco, parts$set)
   parts$ecoregions <- .tileEcoregions(parts, ecoV)
   out <- list(tiles = .partitionTiles(parts, crosswalk), crosswalk = crosswalk)
+  members$tile <- .memberTiles(members, units, merged$remap, parts)
+  .checkTenuresWhole(members, out$tiles)
   attr(out, "over_cap") <- .tilesOverCap(out$tiles, cap_km2)
+  attr(out, "dropped_members") <- .droppedMembers(members)
   out
 }
 
@@ -207,12 +224,16 @@ build_studyarea_partition <- function(
   dom
 }
 
-## One unit per current group: the union of its member tenures, with columns `eco` (the group's
-## `eco_unit`) and `set` (the group name). Tenures are repaired with terra before anything else.
-.tenureSetUnits <- function(tenures, crosswalk, crs) {
+## Every tenure member (`.fmaMemberIdentity()`), dissolved to one geometry each, with `set` (its
+## crosswalk group; `NA` for a member the crosswalk dropped), `dropped` and `eco` (`NA`, filled in
+## for dropped members by `.placeDroppedMembers()`). Tenures are repaired with terra first; rows
+## with no member identity are untenured land and are listed in a message.
+.tenureMembers <- function(tenures, crosswalk, crs) {
+  tenures$tenure_row <- seq_len(nrow(tenures))
   fv <- .repairGeom(tenures)
   fv$fma_name <- .fmaMemberIdentity(sf::st_drop_geometry(fv))$member
-  fv <- fv[!is.na(fv$fma_name) & fv$fma_name %in% crosswalk$fma_name, "fma_name"]
+  .reportUnidentified(fv)
+  fv <- fv[!is.na(fv$fma_name), "fma_name"]
   miss <- setdiff(crosswalk$fma_name, fv$fma_name)
   if (length(miss)) {
     stop(
@@ -221,14 +242,113 @@ build_studyarea_partition <- function(
       call. = FALSE
     )
   }
-  v <- .asRepairedVect(fv, crs)
+  v <- terra::aggregate(.asRepairedVect(fv, crs), by = "fma_name")[, "fma_name"]
   v$set <- crosswalk$group[match(v$fma_name, crosswalk$fma_name)]
-  sets <- terra::aggregate(v[, "set"], by = "set")[, "set"]
+  v$dropped <- is.na(v$set)
+  v$eco <- rep(NA_character_, nrow(v))
+  v
+}
+
+## Tenure rows with no member identity: list each by input row and any name fields it has.
+.reportUnidentified <- function(fv) {
+  d <- sf::st_drop_geometry(fv)
+  rows <- which(is.na(d$fma_name))
+  if (!length(rows)) {
+    return(invisible(character(0)))
+  }
+  nameCols <- intersect(
+    c("FMA_NAME", "FMU_NAME", "TSA_NUMB_1", "FOREST_NAM", "FML_NAME", "Name", "LICENSEE_N"),
+    names(d)
+  )
+  desc <- vapply(
+    rows,
+    function(r) {
+      v <- vapply(nameCols, function(cl) as.character(d[[cl]][r]), character(1))
+      v <- v[!is.na(v) & nzchar(v)]
+      label <- paste(names(v), v, sep = " = ", collapse = ", ")
+      if (nzchar(label)) {
+        sprintf("row %d (%s)", d$tenure_row[r], label)
+      } else {
+        sprintf("row %d", d$tenure_row[r])
+      }
+    },
+    character(1)
+  )
+  message(
+    length(rows),
+    " tenure polygon(s) with no member identity, treated as untenured land: ",
+    paste(desc, collapse = "; ")
+  )
+  invisible(desc)
+}
+
+## Members the crosswalk dropped stay whole: one overlapping a tenure set by more than `tol_km2`
+## joins the set it overlaps most (`set`); any other gets the ecoregion holding most of its area
+## (`eco`; the nearest one if it lies in none).
+.placeDroppedMembers <- function(members, ecoV, tol_km2 = 0.01) {
+  d <- which(members$dropped)
+  if (!length(d)) {
+    return(members)
+  }
+  setGeom <- terra::aggregate(members[!members$dropped, "set"], by = "set")[, "set"]
+  members$set[d] <- .largestOverlap(members[d, ], setGeom, "set", tol_km2)
+  loose <- d[is.na(members$set[d])]
+  if (length(loose)) {
+    members$eco[loose] <- .largestOverlap(members[loose, ], ecoV, "eco", 0)
+  }
+  for (i in loose[is.na(members$eco[loose])]) {
+    members$eco[i] <- ecoV$eco[which.min(terra::distance(members[i, ], ecoV))]
+  }
+  a <- terra::expanse(members[d, ], unit = "km")
+  message(
+    "tenure(s) not in the crosswalk, kept whole: ",
+    paste(
+      sprintf(
+        "%s (%.1f km2) -> %s",
+        members$fma_name[d],
+        a,
+        ifelse(
+          is.na(members$set[d]),
+          paste("unit of", members$eco[d]),
+          paste("set", members$set[d])
+        )
+      ),
+      collapse = "; "
+    )
+  )
+  members
+}
+
+## For each member in `x`, the `field` value of the `y` feature it overlaps most, if by more than
+## `tol_km2`; `NA` otherwise.
+.largestOverlap <- function(x, y, field, tol_km2) {
+  if (!any(terra::is.related(x, y, "intersects"))) {
+    return(rep(NA_character_, nrow(x)))
+  }
+  ov <- terra::intersect(x[, "fma_name"], y[, field])
+  if (!nrow(ov)) {
+    return(rep(NA_character_, nrow(x)))
+  }
+  d <- stats::aggregate(
+    list(a = terra::expanse(ov, unit = "km")),
+    list(id = ov$fma_name, v = terra::values(ov)[[field]]),
+    sum
+  )
+  d <- d[d$a > tol_km2, ]
+  d <- d[order(d$id, -d$a, d$v, method = "radix"), ]
+  d <- d[!duplicated(d$id), ]
+  d$v[match(x$fma_name, d$id)]
+}
+
+## One unit per current group: the union of its members (including dropped members that joined
+## it), with columns `eco` (the group's `eco_unit`) and `set` (the group name).
+.tenureSetUnits <- function(members, crosswalk) {
+  sets <- terra::aggregate(members[!is.na(members$set), "set"], by = "set")[, "set"]
   sets$eco <- crosswalk$eco_unit[match(sets$set, crosswalk$group)]
   sets[, c("eco", "set")]
 }
 
-## The ecoregions that touch `dom` or a tenure set, dissolved to one row per name (column `eco`),
+## The ecoregions that touch `dom` or a tenure, dissolved to one row per name (column `eco`),
 ## excluded ones included.
 .ecoregionsNear <- function(eco, eco_field, exclude, dom, sets) {
   e <- .asRepairedVect(eco, terra::crs(dom))[, eco_field]
@@ -329,10 +449,19 @@ build_studyarea_partition <- function(
   g
 }
 
-## Untenured units and tenure sets together, with `area` (km2) and centroid `x`, `y`.
-.partitionUnits <- function(land, sets) {
+## Untenured units, tenure sets and the dropped tenures in no set (`loose`, one uncut unit each,
+## `member` naming it) together, with `area` (km2) and centroid `x`, `y`.
+.partitionUnits <- function(land, sets, loose) {
+  cols <- c("eco", "set", "member")
   land$set <- rep(NA_character_, nrow(land))
-  u <- rbind(land[, c("eco", "set")], sets[, c("eco", "set")])
+  land$member <- rep(NA_character_, nrow(land))
+  sets$member <- rep(NA_character_, nrow(sets))
+  pieces <- list(land[, cols], sets[, cols])
+  if (nrow(loose)) {
+    loose$member <- loose$fma_name
+    pieces <- c(pieces, list(loose[, cols]))
+  }
+  u <- do.call(rbind, pieces)
   u$area <- terra::expanse(u, unit = "km")
   xy <- terra::crds(terra::centroids(u))
   u$x <- xy[, 1]
@@ -531,9 +660,11 @@ build_studyarea_partition <- function(
 }
 
 ## Merge untenured parts under `min_km2`, smallest first, into the neighbour in the same ecoprovince
-## (`prov`) that shares the most border; a part with no such neighbour is kept as it is.
+## (`prov`) that shares the most border; a part with no such neighbour is kept as it is. Returns the
+## parts and `remap`, each original part number's final part, named by the original.
 .mergeSmallParts <- function(parts, min_km2) {
   kept <- integer(0)
+  remap <- stats::setNames(parts$part, parts$part)
   repeat {
     small <- which(parts$area < min_km2 & is.na(parts$set) & !parts$part %in% kept)
     if (!length(small)) {
@@ -557,6 +688,7 @@ build_studyarea_partition <- function(
       parts$area[i],
       .partLabel(parts, j)
     ))
+    remap[remap == parts$part[i]] <- parts$part[j]
     parts <- .mergeInto(parts, i, j)
   }
   tiny <- which(parts$area < min_km2 & !is.na(parts$set))
@@ -566,7 +698,58 @@ build_studyarea_partition <- function(
       paste(sprintf("%s (%.0f km2)", parts$set[tiny], parts$area[tiny]), collapse = ", ")
     )
   }
-  parts
+  list(parts = parts, remap = remap)
+}
+
+## The tile of each member: its set's for a set member, else the final part of its own unit.
+.memberTiles <- function(members, units, remap, parts) {
+  tile <- members$set
+  loose <- which(is.na(tile))
+  if (length(loose)) {
+    p <- remap[as.character(units$part[match(members$fma_name[loose], units$member)])]
+    tile[loose] <- parts$group[match(p, parts$part)]
+  }
+  tile
+}
+
+## Stop unless each tenure member (`fma_name`, `tile`) lies whole in the tile named `tile`: its area
+## outside that tile must be at most `tol_km2`. Land also in another tile, where another group's
+## tenure overlaps it, does not count against it.
+.checkTenuresWhole <- function(members, tiles, tol_km2 = 0.01) {
+  m <- .asRepairedVect(members)
+  t <- .asRepairedVect(tiles, terra::crs(m))
+  outside <- vapply(
+    seq_len(nrow(m)),
+    function(i) {
+      own <- t[t$group %in% m$tile[i], ]
+      rest <- if (nrow(own)) terra::erase(m[i, ], own) else m[i, ]
+      if (nrow(rest)) sum(terra::expanse(rest, unit = "km")) else 0
+    },
+    numeric(1)
+  )
+  bad <- which(outside > tol_km2)
+  if (length(bad)) {
+    stop(
+      "tenure(s) not whole in their tile: ",
+      paste(
+        sprintf("%s (tile %s): %.2f km2 outside it", m$fma_name[bad], m$tile[bad], outside[bad]),
+        collapse = "; "
+      ),
+      call. = FALSE
+    )
+  }
+  invisible(outside)
+}
+
+## The members the crosswalk dropped, their area and the tile each went to.
+.droppedMembers <- function(members) {
+  i <- which(members$dropped)
+  data.frame(
+    fma_name = members$fma_name[i],
+    area_km2 = terra::expanse(members, unit = "km")[i],
+    tile = members$tile[i],
+    stringsAsFactors = FALSE
+  )
 }
 
 .partLabel <- function(parts, i) {

@@ -212,7 +212,10 @@ test_that("tiles over the cap are warned about and named in attr(, \"over_cap\")
 
 ## P (20 km2; min 25) shares 14 km of border with Q, a U around it, and 4 km with the strip R
 merge_inputs <- function(provinces) {
-  q <- Reduce(sf::st_union, list(rect_km(0, 0, 20, 10), rect_km(20, 0, 25, 2), rect_km(20, 6, 25, 10)))
+  q <- Reduce(
+    sf::st_union,
+    list(rect_km(0, 0, 20, 10), rect_km(20, 0, 25, 2), rect_km(20, 6, 25, 10))
+  )
   eco <- list(q, rect_km(20, 2, 25, 6), rect_km(25, 0, 28, 10))
   list(
     area = sfc_km(rect_km(0, 0, 28, 10)),
@@ -242,4 +245,42 @@ test_that("tiles carry their ecoprovince and every ecoregion with land in them",
   tiles <- fixture_partition()$out$tiles
   expect_identical(tiles$ecoprovince, c("P1", "P1"))
   expect_identical(tiles$ecoregions, c("Region One, Region Two", "Mixed Grassland, Region Two"))
+})
+
+test_that("a tenure the crosswalk dropped is never cut, even across a split", {
+  ## D (6 x 5 km) is in no crosswalk group. It crosses the 5 km ecodistrict lines and x = 20 km,
+  ## where X (300 km2, cap 130 -> 3 parts) splits when D is treated as untenured land.
+  inputs <- list(
+    area = sfc_km(rect_km(0, 0, 30, 10)),
+    eco = eco_layer("X", list(rect_km(0, 0, 30, 10))),
+    tenures = tenure_layer(c("TX", "D"), list(rect_km(0, 0, 10, 4), rect_km(17, 3, 23, 8))),
+    crosswalk = partition_crosswalk("TX", "X", "X"),
+    districts = district_grid(0, 0, 30, 10, 5)
+  )
+  p <- run_partition(inputs, cap_km2 = 130, min_km2 = 1)
+  expect_true(any(sf::st_covered_by(tenure_geom(p, "D"), p$out$tiles, sparse = FALSE)))
+})
+
+test_that("a tenure the crosswalk dropped goes whole to the tenure set it overlaps", {
+  ## D overlaps G1's tenure T by 3 x 4 km and reaches 5 km into E2
+  inputs <- list(
+    area = sfc_km(rect_km(0, 0, 40, 10)),
+    eco = eco_layer(c("E1", "E2"), list(rect_km(0, 0, 20, 10), rect_km(20, 0, 40, 10))),
+    tenures = tenure_layer(c("T", "D"), list(rect_km(5, 2, 15, 8), rect_km(12, 3, 25, 7))),
+    crosswalk = partition_crosswalk("T", "G1", "E1"),
+    districts = district_grid(0, 0, 40, 10, 5)
+  )
+  p <- run_partition(inputs, cap_km2 = 1000, min_km2 = 1)
+  expect_true(sf::st_covered_by(tenure_geom(p, "D"), tile_geom(p, "G1"), sparse = FALSE)[1, 1])
+  expect_identical(attr(p$out, "dropped_members")$tile, "G1")
+})
+
+test_that("the whole-tenure check stops on a tenure split between tiles", {
+  ## M (100 km2) belongs to tile A, but half of it lies in tile B
+  members <- sf::st_sf(fma_name = "M", tile = "A", geometry = sfc_km(rect_km(0, 0, 10, 10)))
+  tiles <- sf::st_sf(
+    group = c("A", "B"),
+    geometry = sfc_km(rect_km(0, 0, 5, 10), rect_km(5, 0, 10, 10))
+  )
+  expect_error(.checkTenuresWhole(members, tiles), "M \\(tile A\\): 50")
 })
