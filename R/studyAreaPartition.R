@@ -428,7 +428,17 @@ build_studyarea_partition <- function(
   if (!nrow(units)) {
     return(units)
   }
-  big <- terra::expanse(units, unit = "km") > max_km2
+  a <- terra::expanse(units, unit = "km")
+  big <- a > max_km2
+  message(sprintf(
+    "largest untenured unit before the grid cut: %.0f km2 (%s); %d of %d over %.0f km2, %s",
+    max(a),
+    units$eco[which.max(a)],
+    sum(big),
+    length(a),
+    max_km2,
+    if (any(big)) sprintf("cut on the %.0f m grid", step) else "no grid cut"
+  ))
   if (!any(big)) {
     return(units)
   }

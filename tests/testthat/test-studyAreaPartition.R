@@ -485,3 +485,27 @@ test_that("the partition inputs are the LandWeb area and partner tenures in the 
   expect_equal(area_km2(inp$area), 200, tolerance = 1e-3)
   expect_identical(inp$ecoprovinces$ECOPROVINC, "P1")
 })
+
+test_that("the builder reports its largest untenured unit and whether the grid cut ran", {
+  ## X is 30 x 10 km in 10 km ecodistricts, so its units are 100 km2
+  run <- function(max_unit_km2, grid_m = 5000) {
+    build_studyarea_partition(
+      area = sfc_km(rect_km(0, 0, 30, 10)),
+      eco = eco_layer("X", list(rect_km(0, 0, 30, 10))),
+      tenures = tenure_layer("TX", list(rect_km(0, 0, 5, 4))),
+      crosswalk = partition_crosswalk("TX", "X", "X"),
+      districts = district_grid(0, 0, 30, 10, 10),
+      ecoprovinces = province_layer("P0", list(rect_km(-100, -100, 200, 200))),
+      max_unit_km2 = max_unit_km2,
+      grid_m = grid_m
+    )
+  }
+  expect_message(
+    run(1e9),
+    "largest untenured unit before the grid cut: 100 km2 \\(X\\).*no grid cut"
+  )
+  expect_message(
+    run(50),
+    "largest untenured unit before the grid cut: 100 km2 \\(X\\).*cut on the 5000 m grid"
+  )
+})
