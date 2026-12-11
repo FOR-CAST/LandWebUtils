@@ -165,11 +165,18 @@ tenure counts as its dominant ecoregion.
 \item Fragments: a group still under \code{min_km2} then joins the adjacent group it shares the most
 border with, whatever their ecoregions (such pieces come from ecoregion lines crossing
 tenure lines), smallest first; one with no neighbour joins the nearest group.
-\item Names: a group holding exactly one tenure set, whole, and no other tenure keeps the set's
-name. Any other group is named by its dominant (largest) ecoregion's token, plus its province
-(the one holding most of its land) when that token names more than one group, plus \code{N}/\code{S}
-or \code{E}/\code{W} (the axis its centroids differ most along) when two groups would still share the
-name, or a number (by descending area) when more would. Duplicate names are an error.
+\item Names identify a group's regions: the ecoregions holding at least a fifth of its land (a
+tenure counts as its dominant ecoregion), largest first, at most three. One ecoregion gives
+its token. For several, trailing words they all share are written once after their distinct
+leading parts (Peace and Wabasca Lowland: \code{PeaceWabascaLowland}), and leading parts that are
+all directions are dropped (Eastern and Western Continental Ranges: \code{ContinentalRanges});
+otherwise their tokens are joined (\code{AspenParklandBorealTransition}). Over 40 characters, the
+smallest named ecoregion is dropped. A group holding exactly one tenure set, whole, and no
+other tenure keeps the set's name when that is the name its regions give. The province (the
+one holding most of a group's land) is added when a name would belong to more than one group,
+then \code{N}/\code{S} or \code{E}/\code{W} (the axis their centroids differ most along) when two groups would
+still share it, or a number (by descending area) when more would. Duplicate names are an
+error.
 }
 
 Every split and merge (those of step 4 as \code{fallback}), and every group left under \code{small_km2}

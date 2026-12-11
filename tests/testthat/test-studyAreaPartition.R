@@ -11,9 +11,13 @@ test_that("every target cell is in exactly one tile, outside tenure overlaps", {
 })
 
 test_that("a tenure set stays whole in one tile that keeps its current group name", {
-  ## GroupA's tenure T1 lies mostly in Region One and crosses into Region Two
+  ## set RegionOne's tenure T1 lies mostly in Region One and crosses into Region Two
   p <- fixture_partition()
-  expect_true(all(sf::st_covered_by(tenure_geom(p, "T1"), tile_geom(p, "GroupA"), sparse = FALSE)))
+  expect_true(all(sf::st_covered_by(
+    tenure_geom(p, "T1"),
+    tile_geom(p, "RegionOne"),
+    sparse = FALSE
+  )))
   expect_identical(p$out$crosswalk, p$inputs$crosswalk)
 })
 
@@ -21,7 +25,7 @@ test_that("tiles carry their ecoregions, units, compactness and provinces", {
   ## the small pieces merge, smallest first: Region Two's 10 km2 and 145 km2 pieces into T2's
   ## group, then T1 into Region One's land
   tiles <- fixture_partition()$out$tiles
-  expect_identical(tiles$group, c("GroupA", "GroupB"))
+  expect_identical(tiles$group, c("RegionOne", "RegionTwo"))
   expect_identical(tiles$ecoregions, c("Region One, Region Two", "Mixed Grassland, Region Two"))
   expect_identical(tiles$eco_unit, c("Region One", "Region Two"))
   expect_identical(tiles$ecoprovince, c("9.1", "9.1"))
@@ -29,7 +33,7 @@ test_that("tiles carry their ecoregions, units, compactness and provinces", {
   expect_identical(tiles$provinces, c("AB", "AB"))
   expect_identical(tiles$tenured, c(TRUE, TRUE))
   expect_identical(tiles$members, c("T1", "T2"))
-  ## GroupA: Region One (0-20 x 0-20 km) and T1 (10-25 x 5-15 km); its hull cuts two 5 x 5 km
+  ## RegionOne: Region One (0-20 x 0-20 km) and T1 (10-25 x 5-15 km); its hull cuts two 5 x 5 km
   ## corners off 0-25 x 0-20 km and is buffered by 1 km
   expect_equal(tiles$hull_ratio[1], (475 + 70 + 2 * sqrt(50) + pi) / 450, tolerance = 1e-3)
 })
@@ -64,13 +68,14 @@ test_that("a reversed-ring tenure keeps its full area", {
     area = sfc_km(rect_km(0, 0, 40, 10)),
     eco = eco_layer(c("E1", "E2"), list(rect_km(0, 0, 20, 10), rect_km(20, 0, 40, 10))),
     tenures = tenure_layer("TR", list(tr)),
-    crosswalk = partition_crosswalk("TR", "GroupR", "E1"),
+    crosswalk = partition_crosswalk("TR", "E1", "E1"),
     districts = district_grid(0, 0, 40, 10, 10)
   )
   p <- run_partition(inputs, max_km2 = 1000)
   prop <- attr(p$out, "proposal")
   expect_equal(prop$area_km2[prop$unit_id == "TR"], 196, tolerance = 5e-3)
-  expect_identical(c(tile_at(p, 11, 1), tile_at(p, 29, 9)), c("GroupR", "GroupR"))
+  expect_length(tile_at(p, 11, 1), 1L)
+  expect_identical(tile_at(p, 11, 1), tile_at(p, 29, 9))
 })
 
 test_that("a disjoint ecoregion's pieces are all assigned, and an isolated small one is reported", {
@@ -167,12 +172,12 @@ test_that("a piece under sliver_km2 joins the unit nearest its centroid", {
 })
 
 test_that("unit ids are readable, numbered by descending area, and the result is reproducible", {
-  ## GroupT's tenure T cuts Big Lake Plain in two: 120 km2 to the west, 100 km2 to the east
+  ## tenure T of set BigLakePlain cuts Big Lake Plain in two: 120 km2 west, 100 km2 east
   inputs <- list(
     area = sfc_km(rect_km(0, 0, 30, 10)),
     eco = eco_layer("Big Lake Plain", list(rect_km(0, 0, 30, 10))),
     tenures = tenure_layer("T", list(rect_km(12, 0, 20, 10))),
-    crosswalk = partition_crosswalk("T", "GroupT", "Big Lake Plain"),
+    crosswalk = partition_crosswalk("T", "BigLakePlain", "Big Lake Plain"),
     districts = district_grid(0, 0, 30, 10, 5)
   )
   p1 <- run_partition(inputs, max_km2 = 1000)
@@ -237,6 +242,57 @@ test_that("group names follow the ecoregion token, province and position", {
     stringsAsFactors = FALSE
   )
   expect_identical(.nameGroups(g2), c("EABW", "EABE"))
+})
+
+test_that("a group of several ecoregions is named after those holding a fifth of its land", {
+  expect_identical(
+    .regionName(c("Peace Lowland" = 60, "Wabasca Lowland" = 40)),
+    "PeaceWabascaLowland"
+  )
+  expect_identical(
+    .regionName(c("Selwyn Lake Upland" = 70, "Kazan River Upland" = 30)),
+    "SelwynLakeKazanRiverUpland"
+  )
+  ## leading words that are only directions are dropped when the rest is shared
+  expect_identical(
+    .regionName(c("Eastern Continental Ranges" = 55, "Western Continental Ranges" = 45)),
+    "ContinentalRanges"
+  )
+  expect_identical(
+    .regionName(c("Aspen Parkland" = 60, "Boreal Transition" = 40)),
+    "AspenParklandBorealTransition"
+  )
+  ## an ecoregion under a fifth of the land is not named; one ecoregion keeps its token
+  expect_identical(.regionName(c("Aspen Parkland" = 85, "Boreal Transition" = 15)), "AspenParkland")
+  expect_identical(.regionName(c("Mid-Boreal Uplands" = 1)), "MidBorealUplands")
+  ## at most three, largest first; over 40 characters, the smallest named is dropped
+  expect_identical(.regionName(c(D = 20, B = 26, A = 30, C = 24)), "ABC")
+  expect_identical(
+    .regionName(c(
+      "Eastern Continental Ranges" = 40,
+      "Western Continental Ranges" = 35,
+      "Northern Continental Divide" = 25
+    )),
+    "ContinentalRanges"
+  )
+})
+
+test_that("a tenure set's group keeps its name only while the name describes its regions", {
+  ## set PeaceLowland covers Peace Lowland (200 km2); Wabasca Lowland's land joins it
+  run <- function(x1) {
+    geoms <- list(rect_km(0, 0, 20, 10), rect_km(20, 0, x1, 10))
+    inputs <- list(
+      area = sfc_km(geoms),
+      eco = eco_layer(c("Peace Lowland", "Wabasca Lowland"), geoms),
+      tenures = tenure_layer("TP", list(rect_km(0, 0, 20, 10))),
+      crosswalk = partition_crosswalk("TP", "PeaceLowland", "Peace Lowland"),
+      districts = district_grid(0, 0, 40, 10, 5)
+    )
+    run_partition(inputs, max_km2 = 1000)$out$tiles$group
+  }
+  ## Wabasca Lowland a third of the group's land, then a sixth
+  expect_identical(run(30), "PeaceWabascaLowland")
+  expect_identical(run(24), "PeaceLowland")
 })
 
 test_that("the compactness ratio is the buffered convex hull's area over the land's", {
@@ -358,17 +414,18 @@ test_that("a tenure the crosswalk dropped is never cut, even across a split", {
 })
 
 test_that("a tenure the crosswalk dropped goes whole to the tenure set it overlaps", {
-  ## D overlaps G1's tenure T by 3 x 4 km and reaches 5 km into E2
+  ## D overlaps tenure T (set E1) by 3 x 4 km and reaches 5 km into E2
   inputs <- list(
     area = sfc_km(rect_km(0, 0, 40, 10)),
     eco = eco_layer(c("E1", "E2"), list(rect_km(0, 0, 20, 10), rect_km(20, 0, 40, 10))),
     tenures = tenure_layer(c("T", "D"), list(rect_km(5, 2, 15, 8), rect_km(12, 3, 25, 7))),
-    crosswalk = partition_crosswalk("T", "G1", "E1"),
+    crosswalk = partition_crosswalk("T", "E1", "E1"),
     districts = district_grid(0, 0, 40, 10, 5)
   )
   p <- run_partition(inputs, max_km2 = 1000)
-  expect_true(sf::st_covered_by(tenure_geom(p, "D"), tile_geom(p, "G1"), sparse = FALSE)[1, 1])
-  expect_identical(attr(p$out, "dropped_members")$tile, "G1")
+  g <- tile_at(p, 10, 5)
+  expect_true(sf::st_covered_by(tenure_geom(p, "D"), tile_geom(p, g), sparse = FALSE)[1, 1])
+  expect_identical(attr(p$out, "dropped_members")$tile, g)
 })
 
 test_that("the whole-tenure check stops on a tenure split between tiles", {

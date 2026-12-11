@@ -107,7 +107,7 @@ tile_at <- function(p, x, y) {
 }
 
 ## Three ecoregions in a row (Region One, Region Two, Mixed Grassland), each 20 x 30 km, with the
-## area their lower 20 km. GroupA's tenure T1 (Region One) crosses into Region Two; GroupB's T2
+## area their lower 20 km. Set RegionOne's tenure T1 crosses into Region Two; set RegionTwo's T2
 ## (Region Two) overlaps T1 by 3 x 7 km, reaches into the grassland and leaves the area by 2 km.
 ## Regions One and Two are in ecoprovince 9.1, the grassland in 10.1. Groups under 200 km2 merge.
 fixture_partition <- function() {
@@ -120,7 +120,7 @@ fixture_partition <- function() {
     tenures = tenure_layer(c("T1", "T2"), list(rect_km(10, 5, 25, 15), rect_km(22, 8, 45, 22))),
     crosswalk = partition_crosswalk(
       c("T1", "T2"),
-      c("GroupA", "GroupB"),
+      c("RegionOne", "RegionTwo"),
       c("Region One", "Region Two")
     ),
     districts = district_grid(0, 0, 60, 30, 10),

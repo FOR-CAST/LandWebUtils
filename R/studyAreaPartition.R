@@ -52,11 +52,18 @@
 #' 4. Fragments: a group still under `min_km2` then joins the adjacent group it shares the most
 #'    border with, whatever their ecoregions (such pieces come from ecoregion lines crossing
 #'    tenure lines), smallest first; one with no neighbour joins the nearest group.
-#' 5. Names: a group holding exactly one tenure set, whole, and no other tenure keeps the set's
-#'    name. Any other group is named by its dominant (largest) ecoregion's token, plus its province
-#'    (the one holding most of its land) when that token names more than one group, plus `N`/`S`
-#'    or `E`/`W` (the axis its centroids differ most along) when two groups would still share the
-#'    name, or a number (by descending area) when more would. Duplicate names are an error.
+#' 5. Names identify a group's regions: the ecoregions holding at least a fifth of its land (a
+#'    tenure counts as its dominant ecoregion), largest first, at most three. One ecoregion gives
+#'    its token. For several, trailing words they all share are written once after their distinct
+#'    leading parts (Peace and Wabasca Lowland: `PeaceWabascaLowland`), and leading parts that are
+#'    all directions are dropped (Eastern and Western Continental Ranges: `ContinentalRanges`);
+#'    otherwise their tokens are joined (`AspenParklandBorealTransition`). Over 40 characters, the
+#'    smallest named ecoregion is dropped. A group holding exactly one tenure set, whole, and no
+#'    other tenure keeps the set's name when that is the name its regions give. The province (the
+#'    one holding most of a group's land) is added when a name would belong to more than one group,
+#'    then `N`/`S` or `E`/`W` (the axis their centroids differ most along) when two groups would
+#'    still share it, or a number (by descending area) when more would. Duplicate names are an
+#'    error.
 #'
 #' Every split and merge (those of step 4 as `fallback`), and every group left under `small_km2`
 #' after step 3 with the reason, is in `attr(, "log")`. Groups that break the rules (more than one
@@ -1273,10 +1280,11 @@ build_studyarea_partition <- function(
     loose <- any(st$type[m] == "tenure" & is.na(st$set[m]))
     whole <- length(sets) == 1L && all(which(st$set %in% sets) %in% m)
     eco <- top(st$eco[m], st$area[m])
+    token <- .regionName(.ecoAreas(st$eco[m], st$area[m]))
     data.frame(
-      kept = if (whole && !loose) sets else NA_character_,
+      kept = if (whole && !loose && identical(sets, token)) sets else NA_character_,
       eco = eco,
-      token = .groupToken(eco),
+      token = token,
       province = top(ifelse(is.na(st$prov[m]), "NA", st$prov[m]), st$area[m]),
       x = sum(st$x[m] * st$aplan[m]) / sum(st$aplan[m]),
       y = sum(st$y[m] * st$aplan[m]) / sum(st$aplan[m]),
@@ -1286,6 +1294,52 @@ build_studyarea_partition <- function(
     )
   })
   do.call(rbind, out)
+}
+
+## The name of a group's regions, from its land by ecoregion `area` (named): the ecoregions holding
+## at least `min_share` of it, largest first, at most `max_n`, joined by `.joinRegionNames()`; the
+## largest alone if none does. Over `max_chars`, the smallest named ecoregion is dropped.
+.regionName <- function(area, min_share = 0.2, max_n = 3L, max_chars = 40L) {
+  area <- area[order(-area, names(area), method = "radix")]
+  sel <- names(area)[area / sum(area) >= min_share]
+  sel <- if (length(sel)) utils::head(sel, max_n) else names(area)[1L]
+  repeat {
+    name <- .joinRegionNames(sel)
+    if (nchar(name) <= max_chars || length(sel) == 1L) {
+      return(name)
+    }
+    sel <- sel[-length(sel)]
+  }
+}
+
+## Ecoregion names joined into one token: trailing words all share written once after the distinct
+## leading parts ("Peace Lowland", "Wabasca Lowland" -> "PeaceWabascaLowland"), the leading parts
+## dropped when they are all directions ("Eastern/Western Continental Ranges" ->
+## "ContinentalRanges"); else the names' tokens one after another.
+.joinRegionNames <- function(x) {
+  words <- lapply(strsplit(x, "[[:space:]-]+"), .groupToken)
+  if (length(words) == 1L) {
+    return(paste(words[[1L]], collapse = ""))
+  }
+  ## the longest run of trailing words that every name shares, leaving each a leading word
+  k <- 0L
+  while (all(lengths(words) > k + 1L)) {
+    last <- vapply(words, function(w) w[length(w) - k], character(1))
+    if (length(unique(last)) != 1L) {
+      break
+    }
+    k <- k + 1L
+  }
+  if (k == 0L) {
+    return(paste(unlist(words), collapse = ""))
+  }
+  shared <- paste(utils::tail(words[[1L]], k), collapse = "")
+  leads <- lapply(words, function(w) w[seq_len(length(w) - k)])
+  directions <- c("Eastern", "Western", "Northern", "Southern", "Central")
+  if (all(vapply(leads, function(w) all(w %in% directions), logical(1)))) {
+    return(shared)
+  }
+  paste0(paste(unlist(leads), collapse = ""), shared)
 }
 
 ## Group names (see build_studyarea_partition()) from `kept`, `token`, `province`, `x`, `y` and
