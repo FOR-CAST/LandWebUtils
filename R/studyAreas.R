@@ -154,7 +154,9 @@ prepStudyArea <- function(name, destinationPath, targetCRS = LandWebCRS, crosswa
     return(prepFMAs(destinationPath, targetCRS) |> extractFMA(name))
   }
   stop(
-    "study area '", name, "' is not a grouping (see `studyAreaCrosswalk()$group`), ",
+    "study area '",
+    name,
+    "' is not a grouping (see `studyAreaCrosswalk()$group`), ",
     "an Alberta FMU, or a legacy study area (`LandWebStudyAreas$Name`)."
   )
 }
