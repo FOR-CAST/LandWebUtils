@@ -1,0 +1,119 @@
+## Fixtures for build_studyarea_partition(): km-scale rectangles in EPSG:3400 (metres). They sit
+## near the projection's central meridian, so planar and geodesic areas agree to about 0.2%.
+part_crs <- 3400
+part_origin <- c(5e5, 6e6)
+
+## The closed ring of a rectangle from (x0, y0) to (x1, y1), in km from the fixture origin.
+ring_km <- function(x0, y0, x1, y1) {
+  m <- rbind(c(x0, y0), c(x1, y0), c(x1, y1), c(x0, y1), c(x0, y0)) * 1000
+  sweep(m, 2L, part_origin, "+")
+}
+
+rect_km <- function(x0, y0, x1, y1) {
+  sf::st_polygon(list(ring_km(x0, y0, x1, y1)))
+}
+
+sfc_km <- function(...) {
+  sf::st_sfc(..., crs = part_crs)
+}
+
+## An ecoregion layer; a name given twice is one ecoregion in two pieces.
+eco_layer <- function(names, geoms) {
+  sf::st_sf(REGION_NAM = names, geometry = sf::st_sfc(geoms, crs = part_crs))
+}
+
+## A tenure layer with the identity columns `.fmaMemberIdentity()` reads (Alberta-style FMA_NAME).
+tenure_layer <- function(names, geoms) {
+  sf::st_sf(
+    FMA_NAME = names,
+    FMU_NAME = NA_character_,
+    TSA_NUMB_1 = NA_character_,
+    FOREST_NAM = NA_character_,
+    FML_NAME = NA_character_,
+    Name = NA_character_,
+    LICENSEE_N = NA_character_,
+    geometry = sf::st_sfc(geoms, crs = part_crs)
+  )
+}
+
+## A crosswalk with `build_studyarea_crosswalk()`'s columns.
+partition_crosswalk <- function(fma_name, group, eco_unit) {
+  data.frame(
+    group = group,
+    fma_name = fma_name,
+    name_short = fma_name,
+    company = fma_name,
+    province = "AB",
+    eco_unit = eco_unit,
+    area_km2 = NA_real_,
+    mpix = NA_real_,
+    stringsAsFactors = FALSE
+  )
+}
+
+## Square ecodistricts of side `step` km covering (x0, y0) to (x1, y1).
+district_grid <- function(x0, y0, x1, y1, step) {
+  cells <- expand.grid(x = seq(x0, x1 - step, by = step), y = seq(y0, y1 - step, by = step))
+  geoms <- Map(function(x, y) rect_km(x, y, x + step, y + step), cells$x, cells$y)
+  sf::st_sf(ECODISTRIC = seq_along(geoms), geometry = sf::st_sfc(geoms, crs = part_crs))
+}
+
+## Run the partition on `inputs` (area, eco, tenures, crosswalk, districts); `...` sets its sizes.
+run_partition <- function(inputs, ...) {
+  out <- suppressMessages(build_studyarea_partition(
+    area = inputs$area,
+    eco = inputs$eco,
+    tenures = inputs$tenures,
+    crosswalk = inputs$crosswalk,
+    districts = inputs$districts,
+    ...
+  ))
+  list(inputs = inputs, out = out)
+}
+
+## Three ecoregions in a row (Region One, Region Two, Mixed Grassland), each 20 x 30 km, with the
+## area their lower 20 km. GroupA's tenure T1 (Region One) crosses into Region Two; GroupB's T2
+## (Region Two) overlaps T1 by 3 x 7 km, reaches into the grassland and leaves the area by 2 km.
+fixture_partition <- function() {
+  inputs <- list(
+    area = sfc_km(rect_km(0, 0, 60, 20)),
+    eco = eco_layer(
+      c("Region One", "Region Two", "Mixed Grassland"),
+      list(rect_km(0, 0, 20, 30), rect_km(20, 0, 40, 30), rect_km(40, 0, 60, 30))
+    ),
+    tenures = tenure_layer(c("T1", "T2"), list(rect_km(10, 5, 25, 15), rect_km(22, 8, 45, 22))),
+    crosswalk = partition_crosswalk(
+      c("T1", "T2"),
+      c("GroupA", "GroupB"),
+      c("Region One", "Region Two")
+    ),
+    districts = district_grid(0, 0, 60, 30, 10),
+    tenure_overlap_m2 = 3 * 7 * 1e6
+  )
+  run_partition(inputs, cap_km2 = 1000, min_km2 = 1)
+}
+
+## What the tiles must cover: the area less the excluded ecoregions' untenured land, plus every
+## tenure whole.
+target_area <- function(inputs, exclude = "Mixed Grassland") {
+  ten <- sf::st_union(sf::st_geometry(inputs$tenures))
+  grass <- sf::st_union(sf::st_geometry(inputs$eco)[inputs$eco$REGION_NAM %in% exclude])
+  dropped <- sf::st_difference(sf::st_intersection(grass, inputs$area), ten)
+  sf::st_union(sf::st_difference(inputs$area, dropped), ten)
+}
+
+tenure_geom <- function(p, name) {
+  sf::st_geometry(p$inputs$tenures)[p$inputs$tenures$FMA_NAME == name]
+}
+
+tile_geom <- function(p, group) {
+  sf::st_geometry(p$out$tiles)[p$out$tiles$group == group]
+}
+
+eco_geom <- function(p, name) {
+  sf::st_union(sf::st_geometry(p$inputs$eco)[p$inputs$eco$REGION_NAM == name])
+}
+
+area_km2 <- function(x) {
+  sum(as.numeric(sf::st_area(x))) / 1e6
+}

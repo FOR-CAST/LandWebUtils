@@ -1,5 +1,7 @@
 # LandWebUtils (development version)
 
+* New `build_studyarea_partition()` divides the whole LandWeb area into ecoregion study-area groups. The current groups are unions of tenures and simulate about a third of the area. In the new groups, each is an ecoregion's land in the area (less the untenured land of the five grassland ecoregions) plus the tenure set of the current group assigned to that ecoregion; the set stays whole and keeps the group's name. An ecoregion over `cap_km2` (default 120,000 km^2) is split along ecodistrict lines into compact parts grown outward from the tenure set, and parts under `min_km2` (5,000 km^2) are merged into the neighbour they share most border with.
+
 * New `prepEcodistrictLayer()` reads the AAFC national ecodistrict layer (column `ECODISTRIC`) beside `prepEcoregionLayer()` and `prepEcoprovinceLayer()`, as the unit along which oversized ecoregion groups are split.
 
 * `landweb_lthfc()` adds the areas of the earlier v8c fire-cycle map that v10 lacks (northern Manitoba, the Northwest Territories, Nunavut, British Columbia, Yukon and Ontario, about 139,000 km^2), with v8c's fire cycles, so the LandWeb area covers them. The result has a new `source` column (`"v10"` or `"v8c"`); pieces under 1 km^2 are dropped as linework differences, and `addBack = FALSE` returns v10 alone. A source file with no coordinate reference system is now an error naming the file.

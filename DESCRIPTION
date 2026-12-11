@@ -93,6 +93,7 @@ Collate:
     'simfiles.R'
     'species-groups.R'
     'studyAreaGroups.R'
+    'studyAreaPartition.R'
     'studyAreas.R'
     'zzz.R'
 Config/roxygen2/version: 8.1.0
