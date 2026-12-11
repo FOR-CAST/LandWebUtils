@@ -209,3 +209,37 @@ test_that("tiles over the cap are warned about and named in attr(, \"over_cap\")
   expect_warning(p <- run_partition(inputs, cap_km2 = 120, min_km2 = 5), "over `cap_km2`")
   expect_identical(attr(p$out, "over_cap"), "G")
 })
+
+## P (20 km2; min 25) shares 14 km of border with Q, a U around it, and 4 km with the strip R
+merge_inputs <- function(provinces) {
+  q <- Reduce(sf::st_union, list(rect_km(0, 0, 20, 10), rect_km(20, 0, 25, 2), rect_km(20, 6, 25, 10)))
+  eco <- list(q, rect_km(20, 2, 25, 6), rect_km(25, 0, 28, 10))
+  list(
+    area = sfc_km(rect_km(0, 0, 28, 10)),
+    eco = eco_layer(c("Q", "P", "R"), eco),
+    tenures = tenure_layer("TQ", list(rect_km(0, 0, 5, 5))),
+    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
+    districts = district_grid(0, 0, 30, 10, 5),
+    ecoprovinces = province_layer(provinces, eco)
+  )
+}
+
+test_that("a small part merges only within its ecoprovince", {
+  ## P and R are in ecoprovince A, Q in B: P goes to R, though it shares more border with Q
+  p <- run_partition(merge_inputs(c("B", "A", "A")), cap_km2 = 1000, min_km2 = 25)
+  expect_true(sf::st_covered_by(eco_geom(p, "P"), tile_geom(p, "R"), sparse = FALSE)[1, 1])
+})
+
+test_that("a small part with no neighbour in its ecoprovince stays its own tile", {
+  ## P is in ecoprovince A, its neighbours Q and R in B
+  p <- run_partition(merge_inputs(c("B", "A", "B")), cap_km2 = 1000, min_km2 = 25)
+  expect_equal(area_km2(tile_geom(p, "P")), 20, tolerance = 1e-6)
+})
+
+test_that("tiles carry their ecoprovince and every ecoregion with land in them", {
+  ## GroupA: Region One plus T1's part in Region Two; GroupB: Region Two plus T2's part in the
+  ## grassland. Both are of Region One's and Region Two's ecoprovince, P1.
+  tiles <- fixture_partition()$out$tiles
+  expect_identical(tiles$ecoprovince, c("P1", "P1"))
+  expect_identical(tiles$ecoregions, c("Region One, Region Two", "Mixed Grassland, Region Two"))
+})

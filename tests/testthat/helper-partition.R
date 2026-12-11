@@ -58,14 +58,25 @@ district_grid <- function(x0, y0, x1, y1, step) {
   sf::st_sf(ECODISTRIC = seq_along(geoms), geometry = sf::st_sfc(geoms, crs = part_crs))
 }
 
-## Run the partition on `inputs` (area, eco, tenures, crosswalk, districts); `...` sets its sizes.
+## An ecoprovince layer with the AAFC code column `ECOPROVINC`.
+province_layer <- function(codes, geoms) {
+  sf::st_sf(ECOPROVINC = codes, geometry = sf::st_sfc(geoms, crs = part_crs))
+}
+
+## Run the partition on `inputs` (area, eco, tenures, crosswalk, districts and, optionally,
+## ecoprovinces: one ecoprovince over everything if absent); `...` sets its sizes.
 run_partition <- function(inputs, ...) {
+  provinces <- inputs$ecoprovinces
+  if (is.null(provinces)) {
+    provinces <- province_layer("P0", list(rect_km(-100, -100, 200, 200)))
+  }
   out <- suppressMessages(build_studyarea_partition(
     area = inputs$area,
     eco = inputs$eco,
     tenures = inputs$tenures,
     crosswalk = inputs$crosswalk,
     districts = inputs$districts,
+    ecoprovinces = provinces,
     ...
   ))
   list(inputs = inputs, out = out)
@@ -74,6 +85,7 @@ run_partition <- function(inputs, ...) {
 ## Three ecoregions in a row (Region One, Region Two, Mixed Grassland), each 20 x 30 km, with the
 ## area their lower 20 km. GroupA's tenure T1 (Region One) crosses into Region Two; GroupB's T2
 ## (Region Two) overlaps T1 by 3 x 7 km, reaches into the grassland and leaves the area by 2 km.
+## Ecoprovince P1 holds Regions One and Two, P2 the grassland.
 fixture_partition <- function() {
   inputs <- list(
     area = sfc_km(rect_km(0, 0, 60, 20)),
@@ -88,6 +100,10 @@ fixture_partition <- function() {
       c("Region One", "Region Two")
     ),
     districts = district_grid(0, 0, 60, 30, 10),
+    ecoprovinces = province_layer(
+      c("P1", "P2"),
+      list(rect_km(0, 0, 40, 30), rect_km(40, 0, 60, 30))
+    ),
     tenure_overlap_m2 = 3 * 7 * 1e6
   )
   run_partition(inputs, cap_km2 = 1000, min_km2 = 1)

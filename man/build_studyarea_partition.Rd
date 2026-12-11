@@ -10,7 +10,9 @@ build_studyarea_partition(
   tenures,
   crosswalk,
   districts,
+  ecoprovinces,
   eco_field = "REGION_NAM",
+  ecoprovince_field = "ECOPROVINC",
   exclude = c("Mixed Grassland", "Moist Mixed Grassland", "Fescue Grassland",
     "Cypress Upland", "Southwest Manotoba Uplands"),
   cap_km2 = 120000,
@@ -34,14 +36,21 @@ tenure set, assigned to its \code{eco_unit}.}
 \item{districts}{polygons whose lines cut the untenured land into units, e.g.
 \code{\link[=prepEcodistrictLayer]{prepEcodistrictLayer()}}. Land outside them is kept, uncut.}
 
+\item{ecoprovinces}{ecoprovinces (\code{sf} or \code{SpatVector}), e.g. \code{\link[=prepEcoprovinceLayer]{prepEcoprovinceLayer()}}. The AAFC
+ecodistrict and ecoregion layers carry no ecoprovince code, so it is taken from here.}
+
 \item{eco_field}{the column of \code{eco} holding the ecoregion name (default \code{"REGION_NAM"}).}
+
+\item{ecoprovince_field}{the column of \code{ecoprovinces} holding the ecoprovince code (default
+\code{"ECOPROVINC"}, the AAFC code such as \code{"6.1"}).}
 
 \item{exclude}{ecoregions whose untenured land is left out: the five grassland ecoregions, in the
 source layer's spelling ("Manotoba" sic). A name not found in \code{eco} is reported in a message.}
 
 \item{cap_km2}{the largest an ecoregion's land may be before it is split, in km^2.}
 
-\item{min_km2}{parts smaller than this (km^2) are merged into a neighbour.}
+\item{min_km2}{untenured parts smaller than this (km^2) are merged into a neighbour in the same
+ecoprovince, where there is one.}
 
 \item{max_unit_km2}{untenured units larger than this (km^2) are cut on the grid before splitting.}
 
@@ -51,8 +60,10 @@ source layer's spelling ("Manotoba" sic). A name not found in \code{eco} is repo
 A list:
 \itemize{
 \item \code{tiles}: \code{sf}, one row per study-area group, sorted by \code{group}, with columns \code{group} (name),
-\code{eco_unit} (the ecoregion it was built from), \code{tenured} (holds a tenure set?), \code{members}
-(the set's \code{name_short}s, sorted and joined by \code{", "}; \code{""} if none) and \code{area_km2};
+\code{eco_unit} (the ecoregion it was built from), \code{ecoprovince} (that ecoregion's ecoprovince),
+\code{ecoregions} (every ecoregion with at least 0.01 km^2 of land in the tile, sorted and joined
+by \code{", "}), \code{tenured} (holds a tenure set?), \code{members} (the set's \code{name_short}s, sorted and
+joined by \code{", "}; \code{""} if none) and \code{area_km2};
 \item \code{crosswalk}: the input \code{crosswalk}, unchanged, so tenure membership is the same.
 }
 
@@ -87,11 +98,17 @@ within \code{cap_km2}, or else starts a new part.
 }
 
 So no untenured part is over \code{cap_km2} before merging, unless region growing boxes a part in.
-An untenured part under \code{min_km2} is then merged into the part that its 1 km buffer overlaps most
-(the one it shares most border with; the nearest part if none is within 1 km), smallest first. A
-tenure-set part is never merged away: it keeps its name and may only absorb small parts. Tiles
-still over \code{cap_km2} after that (a tenure set larger than the cap, a merge, a boxed-in part) are
-listed in a warning and returned in \code{attr(, "over_cap")}.
+
+Groups are meant to be ecologically coherent: species parameters are the same throughout a group
+in the simulation, and traits may differ among ecoprovinces. So each ecoregion is given one
+ecoprovince, the one covering most of its land in \code{area}, and merges stay within an ecoprovince.
+An untenured part under \code{min_km2} is merged, smallest first, into the neighbouring part whose
+ecoregion is in the same ecoprovince and which shares the most border with it (measured as the
+overlap of a 1 km buffer). If no neighbour is in its ecoprovince, it stays a group of its own,
+however small. A tenure-set part is never merged away: it keeps its name and may only absorb
+small parts. Each merge, and each small part left alone, is reported in a message. Tiles still
+over \code{cap_km2} after that (a tenure set larger than the cap, a merge, a boxed-in part) are listed
+in a warning and returned in \code{attr(, "over_cap")}.
 
 Names: a tenure-set part keeps its current group name; the ecoregion's other parts are its name
 token (the name without spaces or punctuation, as for crosswalk groups) numbered from 2. In an

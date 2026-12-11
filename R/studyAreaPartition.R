@@ -26,11 +26,17 @@
 #'    within `cap_km2`, or else starts a new part.
 #'
 #' So no untenured part is over `cap_km2` before merging, unless region growing boxes a part in.
-#' An untenured part under `min_km2` is then merged into the part that its 1 km buffer overlaps most
-#' (the one it shares most border with; the nearest part if none is within 1 km), smallest first. A
-#' tenure-set part is never merged away: it keeps its name and may only absorb small parts. Tiles
-#' still over `cap_km2` after that (a tenure set larger than the cap, a merge, a boxed-in part) are
-#' listed in a warning and returned in `attr(, "over_cap")`.
+#'
+#' Groups are meant to be ecologically coherent: species parameters are the same throughout a group
+#' in the simulation, and traits may differ among ecoprovinces. So each ecoregion is given one
+#' ecoprovince, the one covering most of its land in `area`, and merges stay within an ecoprovince.
+#' An untenured part under `min_km2` is merged, smallest first, into the neighbouring part whose
+#' ecoregion is in the same ecoprovince and which shares the most border with it (measured as the
+#' overlap of a 1 km buffer). If no neighbour is in its ecoprovince, it stays a group of its own,
+#' however small. A tenure-set part is never merged away: it keeps its name and may only absorb
+#' small parts. Each merge, and each small part left alone, is reported in a message. Tiles still
+#' over `cap_km2` after that (a tenure set larger than the cap, a merge, a boxed-in part) are listed
+#' in a warning and returned in `attr(, "over_cap")`.
 #'
 #' Names: a tenure-set part keeps its current group name; the ecoregion's other parts are its name
 #' token (the name without spaces or punctuation, as for crosswalk groups) numbered from 2. In an
@@ -50,18 +56,25 @@
 #'   tenure set, assigned to its `eco_unit`.
 #' @param districts polygons whose lines cut the untenured land into units, e.g.
 #'   [prepEcodistrictLayer()]. Land outside them is kept, uncut.
+#' @param ecoprovinces ecoprovinces (`sf` or `SpatVector`), e.g. [prepEcoprovinceLayer()]. The AAFC
+#'   ecodistrict and ecoregion layers carry no ecoprovince code, so it is taken from here.
 #' @param eco_field the column of `eco` holding the ecoregion name (default `"REGION_NAM"`).
+#' @param ecoprovince_field the column of `ecoprovinces` holding the ecoprovince code (default
+#'   `"ECOPROVINC"`, the AAFC code such as `"6.1"`).
 #' @param exclude ecoregions whose untenured land is left out: the five grassland ecoregions, in the
 #'   source layer's spelling ("Manotoba" sic). A name not found in `eco` is reported in a message.
 #' @param cap_km2 the largest an ecoregion's land may be before it is split, in km^2.
-#' @param min_km2 parts smaller than this (km^2) are merged into a neighbour.
+#' @param min_km2 untenured parts smaller than this (km^2) are merged into a neighbour in the same
+#'   ecoprovince, where there is one.
 #' @param max_unit_km2 untenured units larger than this (km^2) are cut on the grid before splitting.
 #' @param grid_m the grid's cell size, in CRS units (metres).
 #'
 #' @return A list:
 #'   - `tiles`: `sf`, one row per study-area group, sorted by `group`, with columns `group` (name),
-#'     `eco_unit` (the ecoregion it was built from), `tenured` (holds a tenure set?), `members`
-#'     (the set's `name_short`s, sorted and joined by `", "`; `""` if none) and `area_km2`;
+#'     `eco_unit` (the ecoregion it was built from), `ecoprovince` (that ecoregion's ecoprovince),
+#'     `ecoregions` (every ecoregion with at least 0.01 km^2 of land in the tile, sorted and joined
+#'     by `", "`), `tenured` (holds a tenure set?), `members` (the set's `name_short`s, sorted and
+#'     joined by `", "`; `""` if none) and `area_km2`;
 #'   - `crosswalk`: the input `crosswalk`, unchanged, so tenure membership is the same.
 #'
 #'   Its attribute `"over_cap"` holds the names of tiles over `cap_km2` (`character(0)` if none).
@@ -73,7 +86,9 @@ build_studyarea_partition <- function(
   tenures,
   crosswalk,
   districts,
+  ecoprovinces,
   eco_field = "REGION_NAM",
+  ecoprovince_field = "ECOPROVINC",
   exclude = c(
     "Mixed Grassland",
     "Moist Mixed Grassland",
@@ -87,9 +102,21 @@ build_studyarea_partition <- function(
   grid_m = 50000
 ) {
   .checkPartitionArgs(eco, crosswalk, eco_field)
+  if (!ecoprovince_field %in% names(ecoprovinces)) {
+    stop(
+      "`ecoprovince_field` '",
+      ecoprovince_field,
+      "' is not a column of `ecoprovinces`.",
+      call. = FALSE
+    )
+  }
   dom <- .partitionDomain(area)
   sets <- .tenureSetUnits(tenures, crosswalk, terra::crs(dom))
-  land <- .untenuredLand(dom, eco, eco_field, exclude, terra::aggregate(sets))
+  ecoV <- .ecoregionsNear(eco, eco_field, exclude, dom, sets)
+  .reportUncovered(dom, ecoV)
+  ecoInDom <- terra::intersect(ecoV, dom)
+  ecoProv <- .ecoregionProvinces(ecoInDom, ecoprovinces, ecoprovince_field)
+  land <- .untenuredLand(ecoInDom, exclude, terra::aggregate(sets))
   land <- .cutOnGrid(.cutByDistricts(land, districts), max_unit_km2, grid_m)
   units <- .partitionUnits(land, sets)
   message(sprintf(
@@ -99,8 +126,11 @@ build_studyarea_partition <- function(
     nrow(sets)
   ))
   units$part <- .splitEcoregions(units, cap_km2)
-  parts <- .mergeSmallParts(.partGeoms(units), min_km2)
+  parts <- .partGeoms(units)
+  parts$prov <- unname(ecoProv[parts$eco])
+  parts <- .mergeSmallParts(parts, min_km2)
   parts$group <- .nameParts(parts$eco, parts$set)
+  parts$ecoregions <- .tileEcoregions(parts, ecoV)
   out <- list(tiles = .partitionTiles(parts, crosswalk), crosswalk = crosswalk)
   attr(out, "over_cap") <- .tilesOverCap(out$tiles, cap_km2)
   out
@@ -198,18 +228,42 @@ build_studyarea_partition <- function(
   sets[, c("eco", "set")]
 }
 
-## The untenured land of each kept ecoregion inside `dom`, one row per ecoregion (column `eco`).
-.untenuredLand <- function(dom, eco, eco_field, exclude, tenured) {
+## The ecoregions that touch `dom` or a tenure set, dissolved to one row per name (column `eco`),
+## excluded ones included.
+.ecoregionsNear <- function(eco, eco_field, exclude, dom, sets) {
   e <- .asRepairedVect(eco, terra::crs(dom))[, eco_field]
   names(e) <- "eco"
   absent <- setdiff(exclude, e$eco)
   if (length(absent)) {
     message("`exclude` names not in `eco`: ", paste(sQuote(absent), collapse = ", "))
   }
-  e <- e[terra::is.related(e, dom, "intersects"), ]
-  e <- terra::aggregate(e, by = "eco")[, "eco"]
-  .reportUncovered(dom, e)
-  land <- terra::intersect(e[!e$eco %in% exclude, ], dom)
+  near <- terra::is.related(e, dom, "intersects") | terra::is.related(e, sets, "intersects")
+  terra::aggregate(e[near, ], by = "eco")[, "eco"]
+}
+
+## Each ecoregion's ecoprovince: the one covering most of its land in the area (`ecoInDom`), as a
+## vector named by ecoregion (ecoregions with no land in the area are absent).
+.ecoregionProvinces <- function(ecoInDom, provinces, field) {
+  p <- .asRepairedVect(provinces, terra::crs(ecoInDom))[, field]
+  names(p) <- "prov"
+  p$prov <- as.character(p$prov)
+  ov <- terra::intersect(ecoInDom, p[terra::is.related(p, ecoInDom, "intersects"), ])
+  if (!nrow(ov)) {
+    return(character(0))
+  }
+  d <- stats::aggregate(
+    list(a = terra::expanse(ov, unit = "km")),
+    list(eco = ov$eco, prov = ov$prov),
+    sum
+  )
+  d <- d[order(d$eco, -d$a, d$prov, method = "radix"), ]
+  d <- d[!duplicated(d$eco), ]
+  stats::setNames(d$prov, d$eco)
+}
+
+## The untenured land of each kept ecoregion in the area, one row per ecoregion (column `eco`).
+.untenuredLand <- function(ecoInDom, exclude, tenured) {
+  land <- ecoInDom[!ecoInDom$eco %in% exclude, ]
   if (nrow(land)) terra::erase(land, tenured) else land
 }
 
@@ -476,26 +530,36 @@ build_studyarea_partition <- function(
   g[order(g$part), ]
 }
 
-## Merge untenured parts under `min_km2` into a neighbour, smallest first, until none is left.
+## Merge untenured parts under `min_km2`, smallest first, into the neighbour in the same ecoprovince
+## (`prov`) that shares the most border; a part with no such neighbour is kept as it is.
 .mergeSmallParts <- function(parts, min_km2) {
+  kept <- integer(0)
   repeat {
-    small <- which(parts$area < min_km2 & is.na(parts$set))
-    if (!length(small) || nrow(parts) < 2L) {
+    small <- which(parts$area < min_km2 & is.na(parts$set) & !parts$part %in% kept)
+    if (!length(small)) {
       break
     }
     i <- small[which.min(parts$area[small])]
     j <- .mergeTarget(parts, i)
+    if (is.na(j)) {
+      message(sprintf(
+        "%s (%.0f km2) kept: no neighbour in ecoprovince %s",
+        .partLabel(parts, i),
+        parts$area[i],
+        parts$prov[i]
+      ))
+      kept <- c(kept, parts$part[i])
+      next
+    }
     message(sprintf(
-      "merge %s part %d (%.0f km2) into %s part %d",
-      parts$eco[i],
-      parts$part[i],
+      "%s (%.0f km2) -> %s",
+      .partLabel(parts, i),
       parts$area[i],
-      parts$eco[j],
-      parts$part[j]
+      .partLabel(parts, j)
     ))
     parts <- .mergeInto(parts, i, j)
   }
-  tiny <- which(parts$area < min_km2)
+  tiny <- which(parts$area < min_km2 & !is.na(parts$set))
   if (length(tiny)) {
     message(
       "tenure-set part(s) under `min_km2`, kept whole: ",
@@ -505,20 +569,28 @@ build_studyarea_partition <- function(
   parts
 }
 
-## The part that part `i`'s `width` buffer overlaps most; the nearest part if none is that close.
+.partLabel <- function(parts, i) {
+  sprintf("%s part %d", parts$eco[i], parts$part[i])
+}
+
+## Among the parts in part `i`'s ecoprovince, the one its `width` buffer overlaps most (the one it
+## shares most border with); `NA` if none is that close.
 .mergeTarget <- function(parts, i, width = 1000) {
-  others <- setdiff(seq_len(nrow(parts)), i)
+  others <- setdiff(which(!is.na(parts$prov) & parts$prov == parts$prov[i]), i)
+  if (is.na(parts$prov[i]) || !length(others)) {
+    return(NA_integer_)
+  }
   b <- terra::buffer(parts[i, ], width)
   terra::values(b) <- NULL
   o <- parts[others, ]
   terra::values(o) <- NULL
   o$k <- others
   ov <- terra::intersect(b, o)
-  if (nrow(ov)) {
-    a <- tapply(terra::expanse(ov, transform = FALSE), ov$k, sum)
-    return(as.integer(names(a))[which.max(a)])
+  if (!nrow(ov)) {
+    return(NA_integer_)
   }
-  others[which.min(terra::distance(parts[i, ], parts[others, ]))]
+  a <- tapply(terra::expanse(ov, transform = FALSE), ov$k, sum)
+  as.integer(names(a))[which.max(a)]
 }
 
 ## Part `i` dissolved into part `j`, which keeps its attributes.
@@ -558,6 +630,18 @@ build_studyarea_partition <- function(
   name
 }
 
+## Every ecoregion with at least `min_km2` of land in each part (ignoring slivers along shared
+## lines), sorted and joined by ", ".
+.tileEcoregions <- function(parts, ecoV, min_km2 = 0.01) {
+  ov <- terra::intersect(parts[, "part"], ecoV)
+  ov <- ov[terra::expanse(ov, unit = "km") >= min_km2, ]
+  vapply(
+    parts$part,
+    function(p) paste(sort(unique(ov$eco[ov$part == p]), method = "radix"), collapse = ", "),
+    character(1)
+  )
+}
+
 .partitionTiles <- function(parts, crosswalk) {
   members <- vapply(
     parts$set,
@@ -573,6 +657,8 @@ build_studyarea_partition <- function(
   tiles <- sf::st_sf(
     group = parts$group,
     eco_unit = parts$eco,
+    ecoprovince = parts$prov,
+    ecoregions = parts$ecoregions,
     tenured = !is.na(parts$set),
     members = members,
     area_km2 = parts$area,
