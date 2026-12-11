@@ -22,9 +22,12 @@ LandWebCRS <- paste(
 #' @export
 #' @rdname prepReportingPolygons
 prepFMAs <- function(destinationPath, targetCRS = LandWebCRS) {
-  ## v10: FMAs_LandWebltfc_map_v10_LCC1 (supersedes FMA_Boundary_Updated_2024)
-  .prepDriveVector("1c5vkNPG81DB5wkAVT3CP_h2jFCUDqCoL", destinationPath, targetCRS)
+  .prepDriveVector(.fmaDriveId, destinationPath, targetCRS)
 }
+
+## v10: FMAs_LandWebltfc_map_v10_LCC1 (supersedes FMA_Boundary_Updated_2024). The archive is
+## downloaded to a directory of this name under `destinationPath`.
+.fmaDriveId <- "1c5vkNPG81DB5wkAVT3CP_h2jFCUDqCoL"
 
 #' @export
 #' @rdname prepReportingPolygons

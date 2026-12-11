@@ -284,3 +284,204 @@ test_that("the whole-tenure check stops on a tenure split between tiles", {
   )
   expect_error(.checkTenuresWhole(members, tiles), "M \\(tile A\\): 50")
 })
+
+test_that("an ecoregion over 120,000 km2 is one tile by default (no RAM-driven split)", {
+  ## X is 400 x 400 km (160,000 km2) in 100 km ecodistricts, with a tenure set in one corner
+  inputs <- list(
+    area = sfc_km(rect_km(0, 0, 400, 400)),
+    eco = eco_layer("X", list(rect_km(0, 0, 400, 400))),
+    tenures = tenure_layer("TX", list(rect_km(0, 0, 50, 50))),
+    crosswalk = partition_crosswalk("TX", "X", "X"),
+    districts = district_grid(0, 0, 400, 400, 100)
+  )
+  p <- run_partition(inputs)
+  expect_identical(p$out$tiles$group, "X")
+  expect_gt(p$out$tiles$area_km2, 120000)
+  expect_identical(attr(p$out, "over_cap"), character(0))
+})
+
+## ---- studyAreaPartition(): the cache ------------------------------------------------------------
+
+## A stand-in for the builder that counts its calls in `counter$n` and returns two tiles, with the
+## attributes the real one sets. It has the real builder's formals, so the cache key sees the same
+## parameters.
+counting_builder <- function(counter, over_cap = "B", dropped = NULL) {
+  if (is.null(dropped)) {
+    dropped <- data.frame(fma_name = "D1", area_km2 = 12.5, tile = "A", stringsAsFactors = FALSE)
+  }
+  f <- function() {
+    counter$n <- counter$n + 1L
+    out <- list(
+      tiles = sf::st_sf(
+        group = c("A", "B"),
+        eco_unit = c("A", "B"),
+        ecoprovince = c("P1", "P1"),
+        ecoregions = c("A", "B"),
+        tenured = c(TRUE, FALSE),
+        members = c("t1", ""),
+        area_km2 = c(100, 100),
+        geometry = sfc_km(rect_km(0, 0, 10, 10), rect_km(10, 0, 20, 10))
+      ),
+      crosswalk = crosswalk
+    )
+    attr(out, "over_cap") <- over_cap
+    attr(out, "dropped_members") <- dropped
+    out
+  }
+  formals(f) <- formals(build_studyarea_partition)
+  f
+}
+
+## Mock everything `studyAreaPartition()` reads or builds, and return the call counter and the
+## input files the cache key covers.
+mock_partition_world <- function(env = parent.frame()) {
+  dir <- withr::local_tempdir(.local_envir = env)
+  files <- file.path(dir, c("layer1.shp", "layer2.dbf"))
+  writeLines("one", files[[1]])
+  writeLines("two", files[[2]])
+  counter <- new.env()
+  counter$n <- 0L
+  cw <- partition_crosswalk("t1", "A", "A")
+  testthat::local_mocked_bindings(
+    .partitionInputs = function(...) {
+      list(
+        area = NULL,
+        eco = NULL,
+        tenures = NULL,
+        crosswalk = cw,
+        districts = NULL,
+        ecoprovinces = NULL
+      )
+    },
+    .partitionCrosswalk = function(...) cw,
+    .partitionInputFiles = function(destinationPath) files,
+    build_studyarea_partition = counting_builder(counter),
+    .env = env
+  )
+  list(dir = dir, files = files, counter = counter, crosswalk = cw)
+}
+
+test_that("studyAreaPartition rebuilds when a parameter changes", {
+  w <- mock_partition_world()
+  suppressMessages(studyAreaPartition(w$dir))
+  suppressMessages(studyAreaPartition(w$dir))
+  expect_identical(w$counter$n, 1L)
+  suppressMessages(studyAreaPartition(w$dir, cap_km2 = 50000))
+  expect_identical(w$counter$n, 2L)
+  suppressMessages(studyAreaPartition(w$dir, cap_km2 = 50000, jurisdictions = c("AB", "SK")))
+  expect_identical(w$counter$n, 3L)
+  suppressMessages(studyAreaPartition(w$dir, cap_km2 = 50000, jurisdictions = c("AB", "SK")))
+  expect_identical(w$counter$n, 3L)
+})
+
+test_that("studyAreaPartition rebuilds when an input file changes", {
+  w <- mock_partition_world()
+  suppressMessages(studyAreaPartition(w$dir))
+  ## the same bytes written again (a new modification time) do not change the md5
+  writeLines("one", w$files[[1]])
+  suppressMessages(studyAreaPartition(w$dir))
+  expect_identical(w$counter$n, 1L)
+  writeLines("one, edited", w$files[[1]])
+  suppressMessages(studyAreaPartition(w$dir))
+  expect_identical(w$counter$n, 2L)
+})
+
+test_that("studyAreaPartition writes the geopackage and its sidecar", {
+  w <- mock_partition_world()
+  suppressMessages(studyAreaPartition(w$dir))
+  expect_true(file.exists(file.path(w$dir, "studyAreaPartition.gpkg")))
+  meta <- jsonlite::read_json(file.path(w$dir, "studyAreaPartition.json"))
+  expect_setequal(names(meta$inputs), c("layer1.shp", "layer2.dbf"))
+  expect_true(all(nchar(unlist(meta$inputs)) == 32L))
+  expect_identical(meta$params$cap_km2, "Inf")
+  expect_identical(meta$params$jurisdictions, "AB, BC, MB, NT, SK")
+})
+
+test_that("a cache hit restores the crosswalk and the attributes of the build", {
+  w <- mock_partition_world()
+  built <- suppressMessages(studyAreaPartition(w$dir))
+  hit <- suppressMessages(studyAreaPartition(w$dir))
+  expect_identical(w$counter$n, 1L)
+  expect_identical(hit$tiles$group, built$tiles$group)
+  expect_identical(hit$tiles$tenured, built$tiles$tenured)
+  expect_true(sf::st_crs(hit$tiles) == sf::st_crs(built$tiles))
+  expect_equal(as.numeric(sf::st_area(hit$tiles)), as.numeric(sf::st_area(built$tiles)))
+  expect_equal(hit$crosswalk, built$crosswalk, ignore_attr = TRUE)
+  expect_identical(attr(hit, "over_cap"), attr(built, "over_cap"))
+  expect_equal(attr(hit, "dropped_members"), attr(built, "dropped_members"))
+})
+
+test_that("a cache hit restores an empty over_cap and no dropped members", {
+  w <- mock_partition_world()
+  testthat::local_mocked_bindings(
+    build_studyarea_partition = counting_builder(
+      w$counter,
+      over_cap = character(0),
+      dropped = data.frame(fma_name = character(0), area_km2 = numeric(0), tile = character(0))
+    )
+  )
+  suppressMessages(studyAreaPartition(w$dir))
+  hit <- suppressMessages(studyAreaPartition(w$dir))
+  expect_identical(attr(hit, "over_cap"), character(0))
+  expect_identical(nrow(attr(hit, "dropped_members")), 0L)
+  expect_named(attr(hit, "dropped_members"), c("fma_name", "area_km2", "tile"))
+})
+
+test_that("studyAreaPartition(cache = FALSE) always builds and writes nothing", {
+  w <- mock_partition_world()
+  suppressMessages(studyAreaPartition(w$dir, cache = FALSE))
+  suppressMessages(studyAreaPartition(w$dir, cache = FALSE))
+  expect_identical(w$counter$n, 2L)
+  expect_false(file.exists(file.path(w$dir, "studyAreaPartition.gpkg")))
+})
+
+test_that("studyAreaPartition rejects a parameter the builder does not have", {
+  w <- mock_partition_world()
+  expect_error(studyAreaPartition(w$dir, capp_km2 = 1), "capp_km2")
+})
+
+## ---- studyAreaPartition(): the inputs -------------------------------------------------------------
+
+test_that("the partition inputs are the LandWeb area and partner tenures in the jurisdictions", {
+  ## the area is two squares side by side, the second in ON; a tenure in each, and a crosswalk of
+  ## both
+  testthat::local_mocked_bindings(
+    landweb_lthfc = function(...) {
+      v <- terra::vect(sf::st_sf(geometry = sfc_km(rect_km(0, 0, 20, 10), rect_km(20, 0, 40, 10))))
+      v$LTHFC <- c(100, 100)
+      v
+    },
+    .prepJurisdictions = function(...) {
+      v <- terra::vect(sf::st_sf(
+        geometry = sfc_km(rect_km(-5, -5, 20, 15), rect_km(20, -5, 45, 15))
+      ))
+      v$Name <- c("AB", "ON")
+      v
+    },
+    prepFMAs = function(...) {
+      x <- tenure_layer(c("T1", "T2"), list(rect_km(1, 1, 5, 5), rect_km(25, 1, 30, 5)))
+      x$FMU_NAME <- c(NA, "T2") ## an FMU name and no FMA name is an Ontario tenure
+      x$FMA_NAME <- c("T1", NA)
+      x
+    },
+    prepEcoregionLayer = function(...) eco_layer("E", list(rect_km(0, 0, 40, 10))),
+    prepEcoprovinceLayer = function(...) province_layer("P1", list(rect_km(0, 0, 40, 10))),
+    prepEcodistrictLayer = function(...) district_grid(0, 0, 40, 10, 10),
+    studyAreaCrosswalk = function(...) {
+      cw <- partition_crosswalk(c("T1", "T2"), c("E", "E"), c("E", "E"))
+      cw$province <- c("AB", "ON")
+      cw
+    }
+  )
+  inp <- .partitionInputs(tempdir(), 3400, c("AB", "SK"))
+  expect_named(
+    inp,
+    c("area", "eco", "tenures", "crosswalk", "districts", "ecoprovinces"),
+    ignore.order = TRUE
+  )
+  expect_identical(inp$crosswalk$fma_name, "T1")
+  expect_identical(inp$tenures$FMA_NAME, "T1")
+  ## only the AB half of the area is left
+  expect_equal(area_km2(inp$area), 200, tolerance = 1e-3)
+  expect_identical(inp$ecoprovinces$ECOPROVINC, "P1")
+})

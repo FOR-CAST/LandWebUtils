@@ -118,11 +118,13 @@ extractFMU <- function(fmus, name) {
 
 #' Extract boundary polygon(s) for a LandWeb study area
 #'
-#' Resolves a study-area `name` to an `sf` boundary. The primary case is an
-#' **ecoregion study-area group** (see [build_studyarea_crosswalk()]): its member
-#' FMA/TSA/FML polygons are looked up in `crosswalk` and unioned into one boundary.
-#' Alberta FMU names and the `"random"` test area are handled specially, and legacy
-#' single-FMA registry names ([LandWebStudyAreas]) still resolve for back-compatibility.
+#' Resolves a study-area `name` to an `sf` boundary. The primary case is a **tile of the
+#' partition** of the LandWeb area ([studyAreaPartition()]): the group's whole land, its tenures
+#' and the untenured land of its ecoregion. Alberta FMU names and the `"random"` test area are
+#' handled specially. A name that is not a tile but is an **ecoregion study-area group** of the
+#' crosswalk (see [build_studyarea_crosswalk()]) resolves to the union of its member FMA/TSA/FML
+#' polygons, looked up in `crosswalk`, and legacy single-FMA registry names ([LandWebStudyAreas])
+#' still resolve for back-compatibility. [prepStudyAreaTenures()] is the union of a tile's tenures.
 #'
 #' @param name A study-area group token (e.g. `"WesternAlbertaUpland"`), an Alberta
 #'   FMU name, `"random"`, or a legacy [LandWebStudyAreas] name.
@@ -142,7 +144,13 @@ prepStudyArea <- function(name, destinationPath, targetCRS = LandWebCRS, crosswa
   if (grepl("FMU", name)) {
     return(prepFMUs(destinationPath, targetCRS) |> extractFMU(name))
   }
-  ## ecoregion study-area GROUP (the current design): union the group's member FMAs.
+  ## a tile of the partition of the LandWeb area (the whole-area study-area groups)
+  tiles <- studyAreaPartition(destinationPath, targetCRS)$tiles
+  if (name %in% tiles[["group"]]) {
+    tile <- tiles[tiles[["group"]] == name, ]
+    return(sf::st_sf(studyAreaName = name, geometry = sf::st_geometry(tile)))
+  }
+  ## a current ecoregion study-area GROUP: union the group's member FMAs.
   if (is.null(crosswalk)) {
     crosswalk <- studyAreaCrosswalk(destinationPath, targetCRS)
   }
@@ -159,6 +167,23 @@ prepStudyArea <- function(name, destinationPath, targetCRS = LandWebCRS, crosswa
     "' is not a grouping (see `studyAreaCrosswalk()$group`), ",
     "an Alberta FMU, or a legacy study area (`LandWebStudyAreas$Name`)."
   )
+}
+
+#' @return `prepStudyAreaTenures` returns the tenures of group `name` as one `sf` polygon in column
+#'   `studyAreaName`: the tenures of the group's crosswalk rows (those of [studyAreaPartition()],
+#'   or `crosswalk`) and the tenures the crosswalk dropped that joined the group's tile (the
+#'   `dropped_members` attribute), so that it matches the tile's tenured land.
+#'
+#' @export
+#' @rdname prepStudyArea
+prepStudyAreaTenures <- function(name, destinationPath, targetCRS = LandWebCRS, crosswalk = NULL) {
+  part <- studyAreaPartition(destinationPath, targetCRS)
+  if (is.null(crosswalk)) {
+    crosswalk <- part$crosswalk
+  }
+  dropped <- attr(part, "dropped_members")
+  extra <- dropped[["fma_name"]][dropped[["tile"]] == name]
+  .extractStudyAreaGroup(prepFMAs(destinationPath, targetCRS), name, crosswalk, extra)
 }
 
 #' @param .seed integer specifying the random seed to use to generate study area boundary

@@ -2,10 +2,18 @@
 % Please edit documentation in R/studyAreas.R
 \name{prepStudyArea}
 \alias{prepStudyArea}
+\alias{prepStudyAreaTenures}
 \alias{prepTestStudyArea}
 \title{Extract boundary polygon(s) for a LandWeb study area}
 \usage{
 prepStudyArea(name, destinationPath, targetCRS = LandWebCRS, crosswalk = NULL)
+
+prepStudyAreaTenures(
+  name,
+  destinationPath,
+  targetCRS = LandWebCRS,
+  crosswalk = NULL
+)
 
 prepTestStudyArea(destinationPath, targetCRS = LandWebCRS, .seed = 867)
 }
@@ -25,11 +33,18 @@ precomputed one (e.g. a cached pipeline target) to avoid rebuilding it.}
 }
 \value{
 \code{sf} polygons object.
+
+\code{prepStudyAreaTenures} returns the tenures of group \code{name} as one \code{sf} polygon in column
+\code{studyAreaName}: the tenures of the group's crosswalk rows (those of \code{\link[=studyAreaPartition]{studyAreaPartition()}},
+or \code{crosswalk}) and the tenures the crosswalk dropped that joined the group's tile (the
+\code{dropped_members} attribute), so that it matches the tile's tenured land.
 }
 \description{
-Resolves a study-area \code{name} to an \code{sf} boundary. The primary case is an
-\strong{ecoregion study-area group} (see \code{\link[=build_studyarea_crosswalk]{build_studyarea_crosswalk()}}): its member
-FMA/TSA/FML polygons are looked up in \code{crosswalk} and unioned into one boundary.
-Alberta FMU names and the \code{"random"} test area are handled specially, and legacy
-single-FMA registry names (\link{LandWebStudyAreas}) still resolve for back-compatibility.
+Resolves a study-area \code{name} to an \code{sf} boundary. The primary case is a \strong{tile of the
+partition} of the LandWeb area (\code{\link[=studyAreaPartition]{studyAreaPartition()}}): the group's whole land, its tenures
+and the untenured land of its ecoregion. Alberta FMU names and the \code{"random"} test area are
+handled specially. A name that is not a tile but is an \strong{ecoregion study-area group} of the
+crosswalk (see \code{\link[=build_studyarea_crosswalk]{build_studyarea_crosswalk()}}) resolves to the union of its member FMA/TSA/FML
+polygons, looked up in \code{crosswalk}, and legacy single-FMA registry names (\link{LandWebStudyAreas})
+still resolve for back-compatibility. \code{\link[=prepStudyAreaTenures]{prepStudyAreaTenures()}} is the union of a tile's tenures.
 }

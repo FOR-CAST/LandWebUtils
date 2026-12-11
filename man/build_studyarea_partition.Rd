@@ -15,7 +15,7 @@ build_studyarea_partition(
   ecoprovince_field = "ECOPROVINC",
   exclude = c("Mixed Grassland", "Moist Mixed Grassland", "Fescue Grassland",
     "Cypress Upland", "Southwest Manotoba Uplands"),
-  cap_km2 = 120000,
+  cap_km2 = Inf,
   min_km2 = 5000,
   max_unit_km2 = 20000,
   grid_m = 50000
@@ -47,7 +47,10 @@ ecodistrict and ecoregion layers carry no ecoprovince code, so it is taken from 
 \item{exclude}{ecoregions whose untenured land is left out: the five grassland ecoregions, in the
 source layer's spelling ("Manotoba" sic). A name not found in \code{eco} is reported in a message.}
 
-\item{cap_km2}{the largest an ecoregion's land may be before it is split, in km^2.}
+\item{cap_km2}{the most land (km^2) an ecoregion may hold before it is split. It is a RAM-driven
+limit: a study-area group is ecological, and its size is limited only by the memory a
+simulation of it needs. The default \code{Inf} never splits an ecoregion; pass a finite limit to
+divide the larger ones.}
 
 \item{min_km2}{untenured parts smaller than this (km^2) are merged into a neighbour in the same
 ecoprovince, where there is one.}

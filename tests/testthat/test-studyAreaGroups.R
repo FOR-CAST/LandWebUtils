@@ -125,6 +125,9 @@ test_that(".extractStudyAreaGroup unions a group's member FMAs", {
 })
 
 test_that("prepStudyArea rejects an unknown study area", {
+  testthat::local_mocked_bindings(
+    studyAreaPartition = function(...) list(tiles = data.frame(group = character()))
+  )
   cw <- data.frame(group = "GroupA", fma_name = "FMA One", stringsAsFactors = FALSE)
   expect_snapshot(
     prepStudyArea("ZZZNonExistent", destinationPath = tempdir(), crosswalk = cw),

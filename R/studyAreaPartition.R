@@ -71,7 +71,10 @@
 #'   `"ECOPROVINC"`, the AAFC code such as `"6.1"`).
 #' @param exclude ecoregions whose untenured land is left out: the five grassland ecoregions, in the
 #'   source layer's spelling ("Manotoba" sic). A name not found in `eco` is reported in a message.
-#' @param cap_km2 the largest an ecoregion's land may be before it is split, in km^2.
+#' @param cap_km2 the most land (km^2) an ecoregion may hold before it is split. It is a RAM-driven
+#'   limit: a study-area group is ecological, and its size is limited only by the memory a
+#'   simulation of it needs. The default `Inf` never splits an ecoregion; pass a finite limit to
+#'   divide the larger ones.
 #' @param min_km2 untenured parts smaller than this (km^2) are merged into a neighbour in the same
 #'   ecoprovince, where there is one.
 #' @param max_unit_km2 untenured units larger than this (km^2) are cut on the grid before splitting.
@@ -106,7 +109,7 @@ build_studyarea_partition <- function(
     "Cypress Upland",
     "Southwest Manotoba Uplands"
   ),
-  cap_km2 = 120000,
+  cap_km2 = Inf,
   min_km2 = 5000,
   max_unit_km2 = 20000,
   grid_m = 50000
@@ -850,4 +853,238 @@ build_studyarea_partition <- function(
   tiles <- tiles[order(tiles$group, method = "radix"), ]
   rownames(tiles) <- NULL
   tiles
+}
+
+## ---- the cached partition of the LandWeb area ------------------------------------------------------
+
+#' The study-area partition of the LandWeb area, built once and cached
+#'
+#' Assembles the inputs of [build_studyarea_partition()] from the packaged prep helpers, builds the
+#' partition and keeps it under `destinationPath` as `studyAreaPartition.gpkg` (layer `tiles`) with a
+#' sidecar `studyAreaPartition.json`. The sidecar holds the md5 of every input file (the LTHFC maps,
+#' the tenure layer, the ecoregion, ecoprovince and ecodistrict layers and the province layer), every
+#' parameter, and the builder's attributes `over_cap` and `dropped_members`. A later call returns the
+#' cached partition when the files and parameters are the same, and rebuilds it when either differs.
+#' The cache does not see a change of the builder's code: pass `cache = FALSE` to rebuild after one.
+#'
+#' The inputs are:
+#'
+#' - the area: the outline of the LTHFC map with the v8c areas added back
+#'   (`landweb_area(polygonClean(landweb_lthfc(addBack = TRUE)))`), clipped to `jurisdictions`
+#'   with the `Province` layer of [nationalReportingLayers()]. Land of the area in other provinces
+#'   and territories (Ontario, Nunavut and Yukon) gets no tile; it is simulated only inside the
+#'   buffers of neighbouring groups;
+#' - the tenures: every tenure whose member identity is in `jurisdictions`, and the crosswalk
+#'   ([studyAreaCrosswalk()]) rows of those tenures. A group whose tenures are all elsewhere (the
+#'   Ontario groups) has no tenure set. Every tenure in the jurisdictions counts as a partner tenure
+#'   for now, including a few that are not;
+#' - the ecoregions, ecodistricts and ecoprovinces ([prepEcoregionLayer()], [prepEcodistrictLayer()]
+#'   and [prepEcoprovinceLayer()], field `ECOPROVINC`).
+#'
+#' @inheritParams prepFMAs
+#' @param jurisdictions the two-letter codes of the provinces and territories that get tiles, as in
+#'   the `Province` layer of [nationalReportingLayers()]. Default `c("AB", "BC", "SK", "MB", "NT")`.
+#' @param ... parameters of [build_studyarea_partition()]: `eco_field`, `ecoprovince_field`,
+#'   `exclude`, `cap_km2`, `min_km2`, `max_unit_km2` and `grid_m`. A value that differs from the
+#'   cached partition's rebuilds it.
+#' @param cache read and write the cache? `FALSE` always builds and writes nothing.
+#'
+#' @return As [build_studyarea_partition()]: a list with `tiles` (`sf`) and `crosswalk` (the crosswalk
+#'   of the tenures in `jurisdictions`), and attributes `over_cap` and `dropped_members`.
+#'
+#' @export
+studyAreaPartition <- function(
+  destinationPath,
+  targetCRS = LandWebCRS,
+  jurisdictions = c("AB", "BC", "SK", "MB", "NT"),
+  ...,
+  cache = TRUE
+) {
+  params <- .partitionParams(jurisdictions, ...)
+  gpkg <- file.path(destinationPath, "studyAreaPartition.gpkg")
+  sidecar <- file.path(destinationPath, "studyAreaPartition.json")
+  key <- list(inputs = .partitionInputMd5(destinationPath), params = .partitionParamText(params))
+  if (cache && file.exists(gpkg) && file.exists(sidecar)) {
+    meta <- jsonlite::read_json(sidecar, simplifyVector = TRUE)
+    if (length(key$inputs) && .sameKey(meta, key)) {
+      return(.readPartition(
+        gpkg,
+        meta,
+        .partitionCrosswalk(destinationPath, targetCRS, params$jurisdictions)
+      ))
+    }
+    message(
+      "The cached study-area partition at '",
+      gpkg,
+      "' was built from other input files or parameters; rebuilding."
+    )
+  }
+  inputs <- .partitionInputs(destinationPath, targetCRS, params$jurisdictions)
+  out <- do.call(
+    build_studyarea_partition,
+    c(inputs, params[setdiff(names(params), "jurisdictions")])
+  )
+  if (cache) {
+    ## the md5s are taken again: the first build downloads the inputs this call did not yet see
+    key$inputs <- .partitionInputMd5(destinationPath)
+    .writePartition(out, gpkg, sidecar, key)
+  }
+  out
+}
+
+## The parameters of a partition: `jurisdictions` (sorted) and every builder parameter that is not
+## an input layer, from `...` or else the builder's default.
+.partitionParams <- function(jurisdictions, ...) {
+  dots <- list(...)
+  builder <- formals(build_studyarea_partition)
+  own <- setdiff(
+    names(builder),
+    c("area", "eco", "tenures", "crosswalk", "districts", "ecoprovinces")
+  )
+  unnamed <- length(dots) && (is.null(names(dots)) || !all(nzchar(names(dots))))
+  bad <- setdiff(names(dots), own)
+  if (unnamed || length(bad)) {
+    stop(
+      "unused argument(s) to `studyAreaPartition()`: ",
+      paste(sQuote(c(bad, if (unnamed) "(unnamed)")), collapse = ", "),
+      ". Its parameters are ",
+      paste(sQuote(own), collapse = ", "),
+      ".",
+      call. = FALSE
+    )
+  }
+  vals <- lapply(builder[own], eval, envir = baseenv())
+  vals[names(dots)] <- dots
+  c(list(jurisdictions = sort(unique(jurisdictions), method = "radix")), vals)
+}
+
+## Each parameter as one string, so that `Inf` and vectors survive a round trip through JSON.
+.partitionParamText <- function(params) {
+  vapply(params, function(v) paste(as.character(v), collapse = ", "), character(1))
+}
+
+## The input files whose content the partition depends on: the shapefile parts of every layer
+## `.partitionInputs()` reads, under `destinationPath`. A layer not downloaded yet has no files.
+.partitionInputFiles <- function(destinationPath) {
+  shp <- "\\.(shp|dbf|shx|prj|cpg)$"
+  where <- list(
+    c("lthfc", shp),
+    c(.fmaDriveId, shp),
+    c("Ecoregions", shp),
+    c("Ecoprovinces", shp),
+    c("Ecodistricts", shp),
+    ## the CanVec archive holds one shapefile per feature type; only this one is read
+    c(.slug("Provinces and Territories"), "^geo_political_region_2\\.(shp|dbf|shx|prj|cpg)$")
+  )
+  unlist(lapply(where, function(w) {
+    dir <- file.path(destinationPath, w[[1L]])
+    if (!dir.exists(dir)) {
+      return(character(0))
+    }
+    list.files(dir, pattern = w[[2L]], recursive = TRUE, full.names = TRUE, ignore.case = TRUE)
+  }))
+}
+
+## The md5 of each input file, named by its path relative to `destinationPath` and sorted by name.
+.partitionInputMd5 <- function(destinationPath) {
+  files <- .partitionInputFiles(destinationPath)
+  if (!length(files)) {
+    return(character(0))
+  }
+  md5 <- as.character(tools::md5sum(files))
+  names(md5) <- as.character(fs::path_rel(files, destinationPath))
+  md5[order(names(md5), method = "radix")]
+}
+
+## Does the sidecar read from disk (`meta`) hold the same input md5s and parameters as `key`?
+.sameKey <- function(meta, key) {
+  inputs <- unlist(meta$inputs)
+  params <- unlist(meta$params)
+  identical(inputs[order(names(inputs), method = "radix")], key$inputs) &&
+    identical(params, key$params)
+}
+
+.writePartition <- function(out, gpkg, sidecar, key) {
+  sf::st_write(out$tiles, gpkg, layer = "tiles", delete_dsn = TRUE, quiet = TRUE)
+  jsonlite::write_json(
+    list(
+      inputs = as.list(key$inputs),
+      params = as.list(key$params),
+      over_cap = as.character(attr(out, "over_cap")),
+      dropped_members = as.list(attr(out, "dropped_members"))
+    ),
+    sidecar,
+    auto_unbox = TRUE,
+    pretty = TRUE,
+    na = "null"
+  )
+  invisible(sidecar)
+}
+
+## The cached partition: its tiles from the geopackage, the attributes from the sidecar `meta`.
+.readPartition <- function(gpkg, meta, crosswalk) {
+  tiles <- sf::st_read(gpkg, layer = "tiles", quiet = TRUE)
+  geom <- attr(tiles, "sf_column")
+  if (geom != "geometry") {
+    names(tiles)[names(tiles) == geom] <- "geometry"
+    sf::st_geometry(tiles) <- "geometry"
+  }
+  out <- list(tiles = tiles, crosswalk = crosswalk)
+  dropped <- meta$dropped_members
+  attr(out, "over_cap") <- as.character(unlist(meta$over_cap))
+  attr(out, "dropped_members") <- data.frame(
+    fma_name = as.character(unlist(dropped$fma_name)),
+    area_km2 = as.numeric(unlist(dropped$area_km2)),
+    tile = as.character(unlist(dropped$tile)),
+    stringsAsFactors = FALSE
+  )
+  out
+}
+
+## The crosswalk rows of the tenures in `jurisdictions`.
+.partitionCrosswalk <- function(destinationPath, targetCRS, jurisdictions) {
+  cw <- studyAreaCrosswalk(destinationPath, targetCRS)
+  cw <- cw[cw$province %in% jurisdictions, , drop = FALSE]
+  rownames(cw) <- NULL
+  cw
+}
+
+## The Province layer of `nationalReportingLayers()` near `area`: one feature per province or
+## territory, `Name` its two-letter code.
+.prepJurisdictions <- function(area, destinationPath, targetCRS) {
+  layers <- nationalReportingLayers()
+  layers <- layers[layers$NAME_SHORT == "Province", ]
+  buildReportingPolygons(
+    terra::vect(area),
+    destinationPath,
+    targetCRS,
+    layers = layers,
+    min_area_km2 = 0
+  )[["Province"]]
+}
+
+## The builder's input layers: the LandWeb area clipped to `jurisdictions`, the tenures and the
+## crosswalk rows in them, the ecoregions, ecodistricts and ecoprovinces.
+.partitionInputs <- function(destinationPath, targetCRS, jurisdictions) {
+  ## the cleaning only blanks fire cycles, so the outline is the LTHFC maps' own
+  lthfc <- polygonClean(landweb_lthfc(destinationPath, targetCRS, addBack = TRUE), type = "LandWeb")
+  area <- landweb_area(lthfc)
+  prov <- .prepJurisdictions(area, destinationPath, targetCRS)
+  prov <- prov[prov$Name %in% jurisdictions, ]
+  if (!nrow(prov)) {
+    stop("no province or territory of `jurisdictions` meets the LandWeb area.", call. = FALSE)
+  }
+  inside <- terra::intersect(.asRepairedVect(area), terra::aggregate(.asRepairedVect(prov)))
+  area <- sf::st_geometry(sf::st_as_sf(terra::aggregate(inside)))
+
+  fmas <- prepFMAs(destinationPath, targetCRS)
+  ident <- .fmaMemberIdentity(sf::st_drop_geometry(fmas))
+  list(
+    area = area,
+    eco = prepEcoregionLayer(destinationPath, targetCRS),
+    tenures = fmas[ident$province %in% jurisdictions, ],
+    crosswalk = .partitionCrosswalk(destinationPath, targetCRS, jurisdictions),
+    districts = prepEcodistrictLayer(destinationPath, targetCRS),
+    ecoprovinces = prepEcoprovinceLayer(destinationPath, targetCRS)
+  )
 }

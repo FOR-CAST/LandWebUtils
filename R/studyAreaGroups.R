@@ -225,9 +225,10 @@ studyAreaCrosswalk <- function(destinationPath, targetCRS = LandWebCRS,
 
 ## Union the member FMA polygons of one crosswalk `group` into a single study-area
 ## `sf` boundary. Members are matched to `fmas` by the same coalesced identity that
-## built the crosswalk.
-.extractStudyAreaGroup <- function(fmas, group, crosswalk) {
-  members <- crosswalk[["fma_name"]][crosswalk[["group"]] == group]
+## built the crosswalk. `extra` names more members: tenures the crosswalk dropped, kept whole
+## in the group's partition tile.
+.extractStudyAreaGroup <- function(fmas, group, crosswalk, extra = character(0)) {
+  members <- c(crosswalk[["fma_name"]][crosswalk[["group"]] == group], extra)
   fmas <- .repairGeom(fmas)
   ident <- .fmaMemberIdentity(sf::st_drop_geometry(fmas))
   sel <- fmas[ident$member %in% members, ]
