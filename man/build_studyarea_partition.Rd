@@ -20,6 +20,7 @@ build_studyarea_partition(
   exclude = c("Mixed Grassland", "Moist Mixed Grassland", "Fescue Grassland",
     "Cypress Upland", "Southwest Manotoba Uplands"),
   small_km2 = 30000,
+  min_km2 = 5000,
   max_km2 = 250000,
   max_hull_ratio = 2.5,
   hull_buffer_m = 20000,
@@ -71,6 +72,9 @@ source layer's spelling ("Manotoba" sic). A name not found in \code{eco} is repo
 
 \item{small_km2}{groups under this area (km^2) merge into a compatible neighbour where the
 limits allow.}
+
+\item{min_km2}{groups still under this area (km^2) after the compatible merges are fragments,
+which join the neighbour sharing most border (or the nearest group) whatever their ecoregions.}
 
 \item{max_km2}{the most land (km^2) a group may hold.}
 
@@ -148,14 +152,19 @@ part taking the neighbouring cell nearest its centroid. The parts are units
 \verb{<piece id>_<j>}, \code{j} by descending area. A tenure set is split the same way into groups of
 whole tenures. When no number of parts works, the group stays whole (one over \code{max_km2} is
 still split, into the fewest parts by area).
-\item Merge, repeatedly: the smallest group under \code{small_km2} that can merge joins the compatible
-adjacent group that gives the lowest compactness ratio, if the merged group is within
-\code{max_km2} and \code{max_hull_ratio}. When no such group can, the two compatible adjacent groups
-whose merged group is more compact than either, within \code{max_km2}, merge (the lowest merged
-ratio first); this joins thin parallel strips. It stops when no merge qualifies. Groups are
-adjacent when units of each share a border (not just a corner). Groups are compatible when
-every two of their ecoregions are in one ecozone (the integer part of the ecoprovince code,
-"4.2" -> 4) or are a pair in \code{pairs}.
+\item Merge, repeatedly, always the smallest group that has a merge (re-evaluated after each).
+A group under \code{small_km2} joins the compatible adjacent group that gives the lowest
+compactness ratio, if the merged group is within \code{max_km2} and \code{max_hull_ratio}. Failing
+that, two compatible adjacent groups merge for compactness when one of them is over
+\code{max_hull_ratio}, the merged group is more compact than either and within \code{max_km2} (this
+joins thin parallel strips; two compact groups are not merged for compactness). It stops when
+no merge qualifies. Groups are adjacent when units of each share a border (not just a
+corner). Two groups are compatible when their dominant (largest) ecoregions are in one
+ecozone (the integer part of the ecoprovince code, "4.2" -> 4) or are a pair in \code{pairs}; a
+tenure counts as its dominant ecoregion.
+\item Fragments: a group still under \code{min_km2} then joins the adjacent group it shares the most
+border with, whatever their ecoregions (such pieces come from ecoregion lines crossing
+tenure lines), smallest first; one with no neighbour joins the nearest group.
 \item Names: a group holding exactly one tenure set, whole, and no other tenure keeps the set's
 name. Any other group is named by its dominant (largest) ecoregion's token, plus its province
 (the one holding most of its land) when that token names more than one group, plus \code{N}/\code{S}
@@ -163,10 +172,12 @@ or \code{E}/\code{W} (the axis its centroids differ most along) when two groups 
 name, or a number (by descending area) when more would. Duplicate names are an error.
 }
 
-Every split and merge, and every group left under \code{small_km2} with the reason, is in
-\code{attr(, "log")}. Groups that break the rules (not contiguous, incompatible ecoregions, over a
-limit) are listed in the log, and in a message for the proposal or a warning for a \code{groups}
-table; the groups over a limit are also in \code{attr(, "over_limits")}.
+Every split and merge (those of step 4 as \code{fallback}), and every group left under \code{small_km2}
+after step 3 with the reason, is in \code{attr(, "log")}. Groups that break the rules (more than one
+connected piece of \code{min_km2} or more; a unit of \code{min_km2} or more whose ecoregion is not
+compatible with the group's dominant ecoregion; over a limit) are listed in the log, and in a
+message for the proposal or a warning for a \code{groups} table; the groups over a limit are also in
+\code{attr(, "over_limits")}.
 
 Each ecoregion's ecoprovince is the one covering most of its land in \code{area} (the AAFC ecoregion
 and ecodistrict layers carry no ecoprovince code). Areas (\code{small_km2}, \code{max_km2}, \code{sliver_km2},

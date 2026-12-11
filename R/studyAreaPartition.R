@@ -39,24 +39,31 @@
 #'    `<piece id>_<j>`, `j` by descending area. A tenure set is split the same way into groups of
 #'    whole tenures. When no number of parts works, the group stays whole (one over `max_km2` is
 #'    still split, into the fewest parts by area).
-#' 3. Merge, repeatedly: the smallest group under `small_km2` that can merge joins the compatible
-#'    adjacent group that gives the lowest compactness ratio, if the merged group is within
-#'    `max_km2` and `max_hull_ratio`. When no such group can, the two compatible adjacent groups
-#'    whose merged group is more compact than either, within `max_km2`, merge (the lowest merged
-#'    ratio first); this joins thin parallel strips. It stops when no merge qualifies. Groups are
-#'    adjacent when units of each share a border (not just a corner). Groups are compatible when
-#'    every two of their ecoregions are in one ecozone (the integer part of the ecoprovince code,
-#'    "4.2" -> 4) or are a pair in `pairs`.
-#' 4. Names: a group holding exactly one tenure set, whole, and no other tenure keeps the set's
+#' 3. Merge, repeatedly, always the smallest group that has a merge (re-evaluated after each).
+#'    A group under `small_km2` joins the compatible adjacent group that gives the lowest
+#'    compactness ratio, if the merged group is within `max_km2` and `max_hull_ratio`. Failing
+#'    that, two compatible adjacent groups merge for compactness when one of them is over
+#'    `max_hull_ratio`, the merged group is more compact than either and within `max_km2` (this
+#'    joins thin parallel strips; two compact groups are not merged for compactness). It stops when
+#'    no merge qualifies. Groups are adjacent when units of each share a border (not just a
+#'    corner). Two groups are compatible when their dominant (largest) ecoregions are in one
+#'    ecozone (the integer part of the ecoprovince code, "4.2" -> 4) or are a pair in `pairs`; a
+#'    tenure counts as its dominant ecoregion.
+#' 4. Fragments: a group still under `min_km2` then joins the adjacent group it shares the most
+#'    border with, whatever their ecoregions (such pieces come from ecoregion lines crossing
+#'    tenure lines), smallest first; one with no neighbour joins the nearest group.
+#' 5. Names: a group holding exactly one tenure set, whole, and no other tenure keeps the set's
 #'    name. Any other group is named by its dominant (largest) ecoregion's token, plus its province
 #'    (the one holding most of its land) when that token names more than one group, plus `N`/`S`
 #'    or `E`/`W` (the axis its centroids differ most along) when two groups would still share the
 #'    name, or a number (by descending area) when more would. Duplicate names are an error.
 #'
-#' Every split and merge, and every group left under `small_km2` with the reason, is in
-#' `attr(, "log")`. Groups that break the rules (not contiguous, incompatible ecoregions, over a
-#' limit) are listed in the log, and in a message for the proposal or a warning for a `groups`
-#' table; the groups over a limit are also in `attr(, "over_limits")`.
+#' Every split and merge (those of step 4 as `fallback`), and every group left under `small_km2`
+#' after step 3 with the reason, is in `attr(, "log")`. Groups that break the rules (more than one
+#' connected piece of `min_km2` or more; a unit of `min_km2` or more whose ecoregion is not
+#' compatible with the group's dominant ecoregion; over a limit) are listed in the log, and in a
+#' message for the proposal or a warning for a `groups` table; the groups over a limit are also in
+#' `attr(, "over_limits")`.
 #'
 #' Each ecoregion's ecoprovince is the one covering most of its land in `area` (the AAFC ecoregion
 #' and ecodistrict layers carry no ecoprovince code). Areas (`small_km2`, `max_km2`, `sliver_km2`,
@@ -95,6 +102,8 @@
 #'   source layer's spelling ("Manotoba" sic). A name not found in `eco` is reported in a message.
 #' @param small_km2 groups under this area (km^2) merge into a compatible neighbour where the
 #'   limits allow.
+#' @param min_km2 groups still under this area (km^2) after the compatible merges are fragments,
+#'   which join the neighbour sharing most border (or the nearest group) whatever their ecoregions.
 #' @param max_km2 the most land (km^2) a group may hold.
 #' @param max_hull_ratio the highest compactness ratio a group may have.
 #' @param hull_buffer_m the buffer of the convex hull in the compactness ratio, in CRS units
@@ -144,6 +153,7 @@ build_studyarea_partition <- function(
     "Southwest Manotoba Uplands"
   ),
   small_km2 = 30000,
+  min_km2 = 5000,
   max_km2 = 250000,
   max_hull_ratio = 2.5,
   hull_buffer_m = 20000,
@@ -156,7 +166,13 @@ build_studyarea_partition <- function(
   .checkLayerField(provinces, province_field, "province_field", "provinces")
   pairs <- .readGroupPairs(pairs, as.data.frame(eco)[[eco_field]])
   table <- if (is.null(groups)) NULL else .readGroupsTable(groups)
-  lim <- list(small = small_km2, max = max_km2, ratio = max_hull_ratio, buffer = hull_buffer_m)
+  lim <- list(
+    small = small_km2,
+    min = min_km2,
+    max = max_km2,
+    ratio = max_hull_ratio,
+    buffer = hull_buffer_m
+  )
 
   dom <- .partitionDomain(area)
   members <- .tenureMembers(tenures, crosswalk, terra::crs(dom))
@@ -175,7 +191,7 @@ build_studyarea_partition <- function(
   slivers <- .placeSlivers(pieces$slivers, units)
   st <- .unitTable(units, slivers, ecoProv)
   hulls <- .unitHulls(units)
-  adj <- .unitAdjacency(units)
+  adj <- .unitAdjacency(units, edges = TRUE)
   cm <- .compatMatrix(st$eco, st$zone, pairs)
   message(sprintf(
     "partition: %d units (%d tenures, %d pieces, %d split parts; %d slivers joined to them)",
@@ -187,7 +203,7 @@ build_studyarea_partition <- function(
   ))
 
   start <- .splitTenureSets(.startGroups(st), st, hulls, adj, lim)
-  merged <- .mergeGroups(start$groups, st, hulls, adj, cm, lim)
+  merged <- .mergeGroups(start$groups, st, hulls, adj, units, cm, lim)
   log <- c(split$log, start$log, merged$log)
   ug <- integer(nrow(st))
   for (g in seq_along(merged$groups)) {
@@ -881,10 +897,15 @@ build_studyarea_partition <- function(
 
 ## Neighbours of each unit: units whose shared border is longer than about `4 * tol` (a `tol`
 ## buffer overlaps them by more than `4 * tol^2`), or that overlap; units meeting only at a corner
-## are not neighbours. Only pairs whose buffers intersect are overlaid.
-.unitAdjacency <- function(u, tol = 1) {
+## are not neighbours. Only pairs whose buffers intersect are overlaid. With `edges = TRUE` the
+## result carries `attr(, "edges")`: one row per neighbour pair (`i < j`) with `w`, the buffer
+## overlap (m2), which is about the shared border's length times `tol`.
+.unitAdjacency <- function(u, tol = 1, edges = FALSE) {
   n <- nrow(u)
   out <- rep(list(integer(0)), n)
+  if (edges) {
+    attr(out, "edges") <- data.frame(i = integer(0), j = integer(0), w = numeric(0))
+  }
   if (n < 2L) {
     return(out)
   }
@@ -907,7 +928,11 @@ build_studyarea_partition <- function(
   keep <- shared > 4 * tol^2
   i <- c(pr[keep, 1L], pr[keep, 2L])
   j <- c(pr[keep, 2L], pr[keep, 1L])
-  lapply(unname(split(j, factor(i, levels = seq_len(n)))), function(x) sort(unique(x)))
+  adj <- lapply(unname(split(j, factor(i, levels = seq_len(n)))), function(x) sort(unique(x)))
+  if (edges) {
+    attr(adj, "edges") <- data.frame(i = pr[keep, 1L], j = pr[keep, 2L], w = shared[keep])
+  }
+  adj
 }
 
 ## Connected components (numbered 1, 2, ...) of the units, by `adj`.
@@ -1064,9 +1089,23 @@ build_studyarea_partition <- function(
   list(groups = list(members = members, label = label), log = log)
 }
 
-## Merge the groups (see build_studyarea_partition()). Returns the units of each final group and
-## the log of merges and of the groups left under `small_km2`.
-.mergeGroups <- function(groups, st, hulls, adj, cm, lim) {
+## The dominant ecoregion of named areas by ecoregion: the largest, ties by name.
+.dominant <- function(a) {
+  names(a)[order(-a, names(a), method = "radix")][1L]
+}
+
+## Areas by ecoregion summed over a vector of units, as a named numeric vector.
+.ecoAreas <- function(eco, area) {
+  s <- tapply(area, eco, sum)
+  stats::setNames(as.vector(s), names(s))
+}
+
+## Merge the groups (see build_studyarea_partition()): compatible merges, smallest eligible group
+## first, then the fragment fallback. `adj` carries the units' shared-border `edges`; `units`
+## (the unit polygons) give the distance to the nearest group for a fragment with no neighbour.
+## Returns the units of each final group and the log of merges and of the groups left under
+## `small_km2`.
+.mergeGroups <- function(groups, st, hulls, adj, units, cm, lim) {
   mem <- groups$members
   n <- length(mem)
   lab <- groups$label
@@ -1077,22 +1116,24 @@ build_studyarea_partition <- function(
   aplan <- vapply(mem, function(m) sum(st$aplan[m]), numeric(1))
   hull <- lapply(mem, function(m) .hullPoints(hulls[m]))
   ratio <- mapply(.hullRatio, hull, aplan, MoreArgs = list(d = lim$buffer))
-  ecos <- lapply(mem, function(m) sort(unique(st$eco[m]), method = "radix"))
+  ecoArea <- lapply(mem, function(m) .ecoAreas(st$eco[m], st$area[m]))
+  dom <- vapply(ecoArea, .dominant, character(1))
   ug <- integer(nrow(st))
   for (g in seq_len(n)) {
     ug[mem[[g]]] <- g
   }
   nb <- lapply(seq_len(n), function(g) setdiff(unique(ug[unlist(adj[mem[[g]]])]), g))
   alive <- rep(TRUE, n)
+  log <- character(0)
   cache <- new.env(hash = TRUE)
+  ## a merge of groups i and j: compatible when their dominant ecoregions are in one ecozone or a pair
   pairOf <- function(i, j) {
     key <- paste(min(i, j), max(i, j))
     v <- cache[[key]]
     if (is.null(v)) {
-      e <- union(ecos[[i]], ecos[[j]])
       h <- .hullPoints(list(hull[[i]], hull[[j]]))
       v <- list(
-        ok = all(cm[e, e]),
+        ok = cm[dom[i], dom[j]],
         area = area[i] + area[j],
         ratio = .hullRatio(h, aplan[i] + aplan[j], lim$buffer),
         hull = h
@@ -1101,68 +1142,56 @@ build_studyarea_partition <- function(
     }
     v
   }
-  log <- character(0)
-  repeat {
-    pick <- NULL
-    ## the smallest group under small_km2 that can merge, into the neighbour giving the lowest ratio
-    small <- which(alive & area < lim$small)
-    small <- small[order(area[small], lab[small], method = "radix")]
-    for (g in small) {
-      best <- NULL
-      for (k in nb[[g]]) {
-        v <- pairOf(g, k)
-        if (v$ok && v$area <= lim$max && v$ratio <= lim$ratio) {
-          if (is.null(best) || v$ratio < best$v$ratio) {
-            best <- list(i = g, j = k, v = v)
-          }
-        }
+  ## group g's best compatible merge, or NULL: under small_km2, into the neighbour giving the lowest
+  ## ratio within both limits; else (or failing that) for compactness, when g or the neighbour is
+  ## over max_hull_ratio and the merged group is more compact than both, within max_km2
+  bestFor <- function(g) {
+    best <- NULL
+    for (k in nb[[g]]) {
+      v <- pairOf(g, k)
+      if (!v$ok || v$area > lim$max) {
+        next
       }
-      if (!is.null(best)) {
-        pick <- c(best, rule = "small")
-        break
+      small <- area[g] < lim$small && v$ratio <= lim$ratio
+      compact <- max(ratio[g], ratio[k]) > lim$ratio && v$ratio < min(ratio[g], ratio[k])
+      if (!small && !compact) {
+        next
       }
-    }
-    ## else two neighbours whose merged group is more compact than both
-    if (is.null(pick)) {
-      for (i in which(alive)) {
-        for (j in nb[[i]][nb[[i]] > i]) {
-          v <- pairOf(i, j)
-          if (v$ok && v$area <= lim$max && v$ratio < min(ratio[i], ratio[j])) {
-            if (is.null(pick) || v$ratio < pick$v$ratio) {
-              pick <- list(i = i, j = j, v = v, rule = "more compact")
-            }
-          }
-        }
+      better <- is.null(best) ||
+        (small && best$rule != "small") ||
+        ((small == (best$rule == "small")) && v$ratio < best$v$ratio)
+      if (better) {
+        best <- list(j = k, v = v, rule = if (small) "small" else "more compact")
       }
     }
-    if (is.null(pick)) {
-      break
-    }
-    i <- pick$i
-    j <- pick$j
+    best
+  }
+  doMerge <- function(i, j, v, rule) {
     k <- length(mem) + 1L
-    mem[[k]] <- c(mem[[i]], mem[[j]])
-    area[k] <- pick$v$area
-    aplan[k] <- aplan[i] + aplan[j]
-    hull[[k]] <- pick$v$hull
-    ratio[k] <- pick$v$ratio
-    ecos[[k]] <- sort(union(ecos[[i]], ecos[[j]]), method = "radix")
-    nb[[k]] <- setdiff(union(nb[[i]], nb[[j]]), c(i, j))
+    mem[[k]] <<- c(mem[[i]], mem[[j]])
+    area[k] <<- v$area
+    aplan[k] <<- aplan[i] + aplan[j]
+    hull[[k]] <<- v$hull
+    ratio[k] <<- v$ratio
+    ecoArea[[k]] <<- .ecoAreas(names(c(ecoArea[[i]], ecoArea[[j]])), c(ecoArea[[i]], ecoArea[[j]]))
+    dom[k] <<- .dominant(ecoArea[[k]])
+    ug[mem[[k]]] <<- k
+    nb[[k]] <<- setdiff(union(nb[[i]], nb[[j]]), c(i, j))
     for (q in nb[[k]]) {
-      nb[[q]] <- c(setdiff(nb[[q]], c(i, j)), k)
+      nb[[q]] <<- c(setdiff(nb[[q]], c(i, j)), k)
     }
-    alive[c(i, j)] <- FALSE
-    alive[k] <- TRUE
-    nstart[k] <- nstart[i] + nstart[j]
+    alive[c(i, j)] <<- FALSE
+    alive[k] <<- TRUE
+    nstart[k] <<- nstart[i] + nstart[j]
     big <- if (leadArea[i] >= leadArea[j]) i else j
-    lead[k] <- lead[big]
-    leadArea[k] <- leadArea[big]
-    lab[k] <- sprintf("%s +%d", lead[k], nstart[k] - 1L)
-    log <- c(
+    lead[k] <<- lead[big]
+    leadArea[k] <<- leadArea[big]
+    lab[k] <<- sprintf("%s +%d", lead[k], nstart[k] - 1L)
+    log <<- c(
       log,
       sprintf(
         "merge (%s): %s (%.0f km2, ratio %.2f) + %s (%.0f km2, ratio %.2f) -> %.0f km2, ratio %.2f",
-        pick$rule,
+        rule,
         lab[i],
         area[i],
         ratio[i],
@@ -1173,8 +1202,25 @@ build_studyarea_partition <- function(
         ratio[k]
       )
     )
+    k
   }
-  for (g in which(alive & area < lim$small)) {
+  bySize <- function(g) g[order(area[g], lab[g], method = "radix")]
+  ## compatible merges: always the smallest group that has one
+  repeat {
+    pick <- NULL
+    for (g in bySize(which(alive))) {
+      best <- bestFor(g)
+      if (!is.null(best)) {
+        pick <- c(list(i = g), best)
+        break
+      }
+    }
+    if (is.null(pick)) {
+      break
+    }
+    doMerge(pick$i, pick$j, pick$v, pick$rule)
+  }
+  for (g in bySize(which(alive & area < lim$small))) {
     why <- "no neighbour"
     if (length(nb[[g]])) {
       vs <- lapply(nb[[g]], function(k) pairOf(g, k))
@@ -1186,6 +1232,30 @@ build_studyarea_partition <- function(
       }
     }
     log <- c(log, sprintf("%s (%.0f km2) left alone: %s", lab[g], area[g], why))
+  }
+  ## fragments: a group under min_km2 joins the neighbour it shares the most border with, whatever
+  ## its ecoregions; with no neighbour, the nearest group
+  edges <- attr(adj, "edges")
+  repeat {
+    frag <- bySize(which(alive & area < lim$min))
+    if (!length(frag) || sum(alive) < 2L) {
+      break
+    }
+    g <- frag[1L]
+    how <- "most border"
+    if (length(nb[[g]])) {
+      e <- edges[ug[edges$i] == g | ug[edges$j] == g, , drop = FALSE]
+      other <- ifelse(ug[e$i] == g, ug[e$j], ug[e$i])
+      w <- tapply(e$w[other != g], other[other != g], sum)
+      cand <- as.integer(names(w))
+      k <- cand[order(-w, lab[cand], method = "radix")][1L]
+    } else {
+      how <- "nearest"
+      others <- which(alive[ug] & ug != g)
+      d <- terra::distance(units[mem[[g]], ], units[others, ])
+      k <- ug[others[which.min(apply(d, 2L, min))]]
+    }
+    doMerge(g, k, pairOf(g, k), paste("fallback,", how))
   }
   list(groups = mem[alive], log = log)
 }
@@ -1275,21 +1345,32 @@ build_studyarea_partition <- function(
   p
 }
 
-## The rule breaks of each group of the assignment `group` (one per unit): not contiguous,
-## ecoregions not compatible, over max_km2 or max_hull_ratio. A character vector named by group.
+## The rule breaks of each group of the assignment `group` (one per unit): not contiguous (more than
+## one connected piece of `min_km2` or more: fragments may lie apart), a unit of `min_km2` or more
+## whose ecoregion is not compatible with the group's dominant ecoregion, over max_km2 or
+## max_hull_ratio. A character vector named by group.
 .groupProblems <- function(group, st, hulls, adj, cm, lim) {
   out <- character(0)
   for (g in sort(unique(group), method = "radix")) {
     m <- which(group == g)
     p <- character(0)
-    np <- max(.components(.subAdjacency(adj, m)))
+    comp <- .components(.subAdjacency(adj, m))
+    np <- sum(tapply(st$area[m], comp, sum) >= lim$min)
     if (np > 1L) {
       p <- c(p, sprintf("not contiguous (%d pieces)", np))
     }
-    e <- sort(unique(st$eco[m]), method = "radix")
-    bad <- e[rowSums(!cm[e, e, drop = FALSE]) > 0]
+    d <- .dominant(.ecoAreas(st$eco[m], st$area[m]))
+    e <- sort(unique(st$eco[m][st$area[m] >= lim$min]), method = "radix")
+    bad <- e[!cm[d, e]]
     if (length(bad)) {
-      p <- c(p, paste("ecoregions not compatible:", paste(bad, collapse = ", ")))
+      p <- c(
+        p,
+        sprintf(
+          "ecoregions not compatible with its dominant %s: %s",
+          d,
+          paste(bad, collapse = ", ")
+        )
+      )
     }
     a <- sum(st$area[m])
     r <- .hullRatio(.hullPoints(hulls[m]), sum(st$aplan[m]), lim$buffer)

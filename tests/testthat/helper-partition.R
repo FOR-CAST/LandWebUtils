@@ -70,8 +70,8 @@ jurisdiction_layer <- function(codes, geoms) {
 
 ## Run the partition on `inputs` (area, eco, tenures, crosswalk, districts and, optionally,
 ## ecoprovinces and provinces: one of each over everything if absent, ecoprovince "9.1" and province
-## AB); `...` sets its parameters. The compactness ratio's buffer is 1 km unless given, as the
-## fixtures are km-scale.
+## AB); `...` sets its parameters. As the fixtures are km-scale, the compactness ratio's buffer is
+## 1 km and the fragment fallback is off (`min_km2 = 0`) unless given.
 run_partition <- function(inputs, ...) {
   ecoprovinces <- inputs$ecoprovinces
   if (is.null(ecoprovinces)) {
@@ -81,7 +81,7 @@ run_partition <- function(inputs, ...) {
   if (is.null(provinces)) {
     provinces <- jurisdiction_layer("AB", list(rect_km(-100, -100, 200, 200)))
   }
-  args <- utils::modifyList(list(hull_buffer_m = 1000), list(...))
+  args <- utils::modifyList(list(hull_buffer_m = 1000, min_km2 = 0), list(...))
   out <- suppressMessages(do.call(
     build_studyarea_partition,
     c(
@@ -109,8 +109,7 @@ tile_at <- function(p, x, y) {
 ## Three ecoregions in a row (Region One, Region Two, Mixed Grassland), each 20 x 30 km, with the
 ## area their lower 20 km. GroupA's tenure T1 (Region One) crosses into Region Two; GroupB's T2
 ## (Region Two) overlaps T1 by 3 x 7 km, reaches into the grassland and leaves the area by 2 km.
-## Regions One and Two are in ecoprovince 9.1, the grassland in 10.1. Only the more-compact rule
-## merges groups here (`small_km2 = 0`).
+## Regions One and Two are in ecoprovince 9.1, the grassland in 10.1. Groups under 200 km2 merge.
 fixture_partition <- function() {
   inputs <- list(
     area = sfc_km(rect_km(0, 0, 60, 20)),
@@ -131,7 +130,7 @@ fixture_partition <- function() {
     ),
     tenure_overlap_m2 = 3 * 7 * 1e6
   )
-  run_partition(inputs, small_km2 = 0, max_km2 = 10000)
+  run_partition(inputs, small_km2 = 200, max_km2 = 10000)
 }
 
 ## Three untenured ecoregions in a row, 10 km high: Aspen Parkland (ecozone 10; 9 km wide), Boreal

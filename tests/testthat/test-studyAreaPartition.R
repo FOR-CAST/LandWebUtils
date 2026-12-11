@@ -18,22 +18,20 @@ test_that("a tenure set stays whole in one tile that keeps its current group nam
 })
 
 test_that("tiles carry their ecoregions, units, compactness and provinces", {
-  ## GroupA: T1, Region One's land and the 10 km2 piece of Region Two boxed in by T1 and T2;
-  ## GroupB: T2 alone; RegionTwo: the rest of Region Two
+  ## the small pieces merge, smallest first: Region Two's 10 km2 and 145 km2 pieces into T2's
+  ## group, then T1 into Region One's land
   tiles <- fixture_partition()$out$tiles
-  expect_identical(tiles$group, c("GroupA", "GroupB", "RegionTwo"))
-  expect_identical(
-    tiles$ecoregions,
-    c("Region One, Region Two", "Mixed Grassland, Region Two", "Region Two")
-  )
-  expect_identical(tiles$eco_unit, c("Region One", "Region Two", "Region Two"))
-  expect_identical(tiles$ecoprovince, c("9.1", "9.1", "9.1"))
-  expect_identical(tiles$units, c(3L, 1L, 1L))
-  expect_identical(tiles$provinces, c("AB", "AB", "AB"))
-  expect_identical(tiles$tenured, c(TRUE, TRUE, FALSE))
-  expect_identical(tiles$members, c("T1", "T2", ""))
-  ## T2 alone: 23 x 14 km, its hull itself, buffered by 1 km
-  expect_equal(tiles$hull_ratio[2], (322 + 2 * 37 + pi) / 322, tolerance = 1e-3)
+  expect_identical(tiles$group, c("GroupA", "GroupB"))
+  expect_identical(tiles$ecoregions, c("Region One, Region Two", "Mixed Grassland, Region Two"))
+  expect_identical(tiles$eco_unit, c("Region One", "Region Two"))
+  expect_identical(tiles$ecoprovince, c("9.1", "9.1"))
+  expect_identical(tiles$units, c(2L, 3L))
+  expect_identical(tiles$provinces, c("AB", "AB"))
+  expect_identical(tiles$tenured, c(TRUE, TRUE))
+  expect_identical(tiles$members, c("T1", "T2"))
+  ## GroupA: Region One (0-20 x 0-20 km) and T1 (10-25 x 5-15 km); its hull cuts two 5 x 5 km
+  ## corners off 0-25 x 0-20 km and is buffered by 1 km
+  expect_equal(tiles$hull_ratio[1], (475 + 70 + 2 * sqrt(50) + pi) / 450, tolerance = 1e-3)
 })
 
 test_that("excluded ecoregions keep their tenures but lose their untenured land", {
@@ -129,21 +127,24 @@ test_that("untenured land is cut into pieces at province borders", {
   expect_identical(e$unit_id, c("EcoEast_AB_1", "EcoEast_NA_1", "EcoEast_SK_1"))
   expect_identical(e$province, c("AB", NA, "SK"))
   expect_equal(e$area_km2, c(200, 50, 150), tolerance = 5e-3)
-  expect_message(
+  msgs <- character()
+  withCallingHandlers(
     do.call(
       build_studyarea_partition,
       c(
         inputs[c("area", "eco", "tenures", "crosswalk", "districts", "provinces")],
         list(
           ecoprovinces = province_layer("9.1", list(rect_km(-100, -100, 200, 200))),
-          pairs = NULL,
-          exclude = character(0),
           hull_buffer_m = 1000
         )
       )
     ),
-    "km2 of untenured land lies in no province"
+    message = function(m) {
+      msgs <<- c(msgs, conditionMessage(m))
+      invokeRestart("muffleMessage")
+    }
   )
+  expect_true(any(grepl("km2 of untenured land lies in no province", msgs)))
 })
 
 test_that("a piece under sliver_km2 joins the unit nearest its centroid", {
@@ -383,23 +384,44 @@ test_that("the whole-tenure check stops on a tenure split between tiles", {
 ## ---- build_studyarea_partition(): merges ---------------------------------------------------------
 
 test_that("groups join only ecoregions of one ecozone or an allowed pair", {
-  ## the default pairs allow Aspen Parkland (ecozone 10), the smallest, with Boreal Transition (9);
-  ## Mid-Boreal Uplands (9) cannot join them, as it and Aspen Parkland are neither in one ecozone
-  ## nor a pair
-  p <- run_partition(row_inputs(), small_km2 = 150, max_km2 = 1000)
-  expect_identical(tile_at(p, 5, 5), tile_at(p, 15, 5))
-  expect_false(identical(tile_at(p, 5, 5), tile_at(p, 25, 5)))
-  expect_true(any(grepl("MidBorealUplands_AB_1 .* left alone: no compatible", attr(p$out, "log"))))
-  ## with no pairs, Boreal Transition joins Mid-Boreal Uplands instead
+  ## with no pairs, Aspen Parkland (ecozone 10), the smallest, cannot join Boreal Transition (9),
+  ## which joins Mid-Boreal Uplands (9) instead
   none <- data.frame(ecoregion_a = character(0), ecoregion_b = character(0))
   q <- run_partition(row_inputs(), pairs = none, small_km2 = 150, max_km2 = 1000)
   expect_identical(tile_at(q, 15, 5), tile_at(q, 25, 5))
   expect_false(identical(tile_at(q, 5, 5), tile_at(q, 15, 5)))
+  expect_true(any(grepl("AspenParkland_AB_1 .* left alone: no compatible", attr(q$out, "log"))))
+  ## the default pairs allow Aspen Parkland with Boreal Transition
+  p <- run_partition(row_inputs(), small_km2 = 150, max_km2 = 1000)
+  expect_identical(tile_at(p, 5, 5), tile_at(p, 15, 5))
 })
 
-test_that("two thin parallel strips of one ecozone merge into a more compact group", {
-  ## each strip's buffered hull / land is 1.74, both together 1.40; neither is under small_km2
-  strips <- list(rect_km(0, 0, 40, 3), rect_km(0, 3, 40, 6))
+test_that("a merge is judged on the two groups' dominant ecoregions", {
+  ## Boreal Transition (9.2, 50 km2) joins Aspen Parkland (10.2, 200 km2) first, by the pair; Lake
+  ## Plain (10.1, 100 km2) then joins them, as their dominant ecoregion is Aspen Parkland's ecozone,
+  ## though Lake Plain and Boreal Transition are neither one ecozone nor a pair
+  geoms <- list(
+    rect_km(0, 0, 20, 10),
+    rect_km(20, 0, 25, 10),
+    rect_km(25, 0, 35, 10),
+    rect_km(0, 50, 10, 60)
+  )
+  inputs <- list(
+    area = sfc_km(geoms),
+    eco = eco_layer(c("Aspen Parkland", "Boreal Transition", "Lake Plain", "Q"), geoms),
+    tenures = tenure_layer("TQ", list(rect_km(0, 50, 10, 60))),
+    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
+    districts = district_grid(0, 0, 35, 60, 5),
+    ecoprovinces = province_layer(c("10.2", "9.2", "10.1", "6.1"), geoms)
+  )
+  p <- run_partition(inputs, small_km2 = 150, max_km2 = 1000)
+  expect_identical(c(tile_at(p, 22, 5), tile_at(p, 30, 5)), rep(tile_at(p, 10, 5), 2))
+})
+
+test_that("two thin parallel strips merge for compactness, two compact groups do not", {
+  ## each 40 x 1 km strip's buffered hull / land is 3.1, over max_hull_ratio; together 2.1.
+  ## Neither is under small_km2.
+  strips <- list(rect_km(0, 0, 40, 1), rect_km(0, 1, 40, 2))
   geoms <- c(strips, list(rect_km(0, 50, 10, 60)))
   inputs <- list(
     area = sfc_km(geoms),
@@ -410,10 +432,84 @@ test_that("two thin parallel strips of one ecozone merge into a more compact gro
     ecoprovinces = province_layer(c("14.4", "14.4", "6.1"), geoms)
   )
   p <- run_partition(inputs, small_km2 = 10, max_km2 = 1000)
-  expect_identical(tile_at(p, 20, 1.5), tile_at(p, 20, 4.5))
+  expect_identical(tile_at(p, 20, 0.5), tile_at(p, 20, 1.5))
+  expect_true(any(grepl("^merge \\(more compact\\)", attr(p$out, "log"))))
   ## not when the merged group would be over max_km2
-  q <- run_partition(inputs, small_km2 = 10, max_km2 = 200)
-  expect_false(identical(tile_at(q, 20, 1.5), tile_at(q, 20, 4.5)))
+  q <- run_partition(inputs, small_km2 = 10, max_km2 = 60)
+  expect_false(identical(tile_at(q, 20, 0.5), tile_at(q, 20, 1.5)))
+  ## two 10 x 10 km squares (1.43 each, 1.32 together) are each within max_hull_ratio: not merged
+  squares <- list(rect_km(0, 0, 10, 10), rect_km(10, 0, 20, 10))
+  inputs$area <- sfc_km(c(squares, list(rect_km(0, 50, 10, 60))))
+  inputs$eco <- eco_layer(c("Eastern Ranges", "Western Ranges", "Q"), c(squares, geoms[3]))
+  inputs$ecoprovinces <- province_layer(c("14.4", "14.4", "6.1"), c(squares, geoms[3]))
+  r <- run_partition(inputs, small_km2 = 10, max_km2 = 1000)
+  expect_false(identical(tile_at(r, 5, 5), tile_at(r, 15, 5)))
+})
+
+test_that("the globally smallest group that can merge merges first", {
+  ## three 40 km strips, 0.9, 1 and 1.2 km wide, all over max_hull_ratio. By the lowest merged
+  ## ratio the 1 and 1.2 km strips would merge first; the 0.9 km strip is smallest, so it merges
+  ## with the 1 km strip, and max_km2 = 100 keeps the third apart.
+  strips <- list(rect_km(0, 0, 40, 0.9), rect_km(0, 0.9, 40, 1.9), rect_km(0, 1.9, 40, 3.1))
+  geoms <- c(strips, list(rect_km(0, 50, 10, 60)))
+  inputs <- list(
+    area = sfc_km(geoms),
+    eco = eco_layer(c("S1", "S2", "S3", "Q"), geoms),
+    tenures = tenure_layer("TQ", list(rect_km(0, 50, 10, 60))),
+    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
+    districts = district_grid(0, 0, 40, 60, 10)
+  )
+  p <- run_partition(inputs, small_km2 = 10, max_km2 = 100)
+  expect_identical(tile_at(p, 20, 0.5), tile_at(p, 20, 1.5))
+  expect_false(identical(tile_at(p, 20, 1.5), tile_at(p, 20, 2.5)))
+})
+
+test_that("a fragment with no compatible neighbour joins the group sharing most border", {
+  ## P (20 km2, ecozone 5) shares 14 km of border with Q (9), a U around it, and 4 km with the strip
+  ## R (6), whose centroid is nearer; no merge is compatible
+  q <- Reduce(
+    sf::st_union,
+    list(rect_km(0, 0, 20, 10), rect_km(20, 0, 25, 2), rect_km(20, 6, 25, 10))
+  )
+  geoms <- list(q, rect_km(20, 2, 25, 6), rect_km(25, 0, 28, 10))
+  inputs <- list(
+    area = sfc_km(rect_km(0, 0, 28, 10)),
+    eco = eco_layer(c("Q", "P", "R"), geoms),
+    tenures = tenure_layer("TQ", list(rect_km(0, 0, 5, 5))),
+    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
+    districts = district_grid(0, 0, 30, 10, 5),
+    ecoprovinces = province_layer(c("9.1", "5.1", "6.1"), geoms)
+  )
+  p <- run_partition(inputs, small_km2 = 25, max_km2 = 1000, min_km2 = 25)
+  expect_identical(tile_at(p, 22.5, 4), tile_at(p, 10, 5))
+  expect_false(identical(tile_at(p, 22.5, 4), tile_at(p, 26.5, 5)))
+  expect_true(any(grepl("^merge \\(fallback, most border\\): P_AB_1", attr(p$out, "log"))))
+  ## without the fallback (min_km2 = 0) P stays alone
+  r <- run_partition(inputs, small_km2 = 25, max_km2 = 1000)
+  expect_false(identical(tile_at(r, 22.5, 4), tile_at(r, 10, 5)))
+})
+
+test_that("a fragment with no neighbour at all joins the nearest group", {
+  ## a 2 km2 island of Aspen Parkland lies 10 km from Mid-Boreal Uplands' block and 20 km from Aspen
+  ## Parkland's own; neither block is under min_km2
+  geoms <- list(
+    rect_km(0, 0, 10, 10),
+    rect_km(10, 0, 20, 10),
+    rect_km(30, 0, 32, 1),
+    rect_km(0, 30, 10, 40)
+  )
+  inputs <- list(
+    area = sfc_km(geoms),
+    eco = eco_layer(c("Aspen Parkland", "Mid-Boreal Uplands", "Aspen Parkland", "Q"), geoms),
+    tenures = tenure_layer("TQ", list(rect_km(0, 30, 10, 40))),
+    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
+    districts = district_grid(0, 0, 40, 40, 5),
+    ecoprovinces = province_layer(c("10.2", "9.2", "10.2", "6.1"), geoms)
+  )
+  p <- run_partition(inputs, small_km2 = 150, max_km2 = 1000, min_km2 = 50)
+  expect_identical(tile_at(p, 31, 0.5), tile_at(p, 15, 5))
+  expect_false(identical(tile_at(p, 31, 0.5), tile_at(p, 5, 5)))
+  expect_true(any(grepl("^merge \\(fallback, nearest\\): AspenParkland_AB_2", attr(p$out, "log"))))
 })
 
 test_that("the default limits keep a compact 160,000 km2 ecoregion whole with its tenure set", {
@@ -423,7 +519,8 @@ test_that("the default limits keep a compact 160,000 km2 ecoregion whole with it
     eco = eco_layer("X", list(rect_km(0, 0, 400, 400))),
     tenures = tenure_layer("TX", list(rect_km(0, 0, 50, 50))),
     crosswalk = partition_crosswalk("TX", "X", "X"),
-    districts = district_grid(0, 0, 400, 400, 100)
+    districts = district_grid(0, 0, 400, 400, 100),
+    provinces = jurisdiction_layer("AB", list(rect_km(-10, -10, 410, 410)))
   )
   p <- run_partition(inputs, hull_buffer_m = 20000)
   expect_identical(p$out$tiles$group, "X")
@@ -478,18 +575,15 @@ test_that("a groups table that breaks compatibility, contiguity or the limits is
   row <- c("AspenParkland_AB_1", "BorealTransition_AB_1", "MidBorealUplands_AB_1")
   tab$group[tab$unit_id %in% row] <- "Row"
   expect_warning(
-    run_partition(inputs, groups = tab, small_km2 = 150, max_km2 = 1000),
-    "Row: ecoregions not compatible: Aspen Parkland, Mid-Boreal Uplands"
-  )
-  expect_warning(
     run_partition(inputs, groups = tab, small_km2 = 150, max_km2 = 250),
-    "Row: .*over max_km2"
+    "Row: over max_km2"
   )
+  ## Aspen Parkland (ecozone 10) in Q's group, whose dominant ecoregion is Q (6), and apart from it
   apart <- prop[, c("unit_id", "group")]
   apart$group[apart$unit_id == "AspenParkland_AB_1"] <- "Q"
   expect_warning(
     run_partition(inputs, groups = apart, small_km2 = 150, max_km2 = 1000),
-    "Q: not contiguous"
+    "Q: not contiguous.*not compatible with its dominant Q: Aspen Parkland"
   )
 })
 ## ---- studyAreaPartition(): the cache ------------------------------------------------------------
