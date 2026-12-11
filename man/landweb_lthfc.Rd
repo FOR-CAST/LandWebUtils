@@ -4,20 +4,28 @@
 \alias{landweb_lthfc}
 \title{The LandWeb long-term historic fire cycle (LTHFC) map}
 \usage{
-landweb_lthfc(destinationPath, targetCRS = LandWebCRS)
+landweb_lthfc(destinationPath, targetCRS = LandWebCRS, addBack = TRUE)
 }
 \arguments{
-\item{destinationPath}{directory under which the archive is downloaded and extracted (in \verb{lthfc/}).}
+\item{destinationPath}{directory under which the archives are downloaded and extracted (in \verb{lthfc/},
+and \verb{lthfc/v8c/} for v8c).}
 
 \item{targetCRS}{coordinate reference system to project to.}
+
+\item{addBack}{add the areas of v8c that v10 lacks? \code{FALSE} returns v10 alone, for comparisons.}
 }
 \value{
-\code{SpatVector}.
+\code{SpatVector} with columns \code{LTHFC}, \code{area} (m^2) and \code{source} (\code{"v10"} or \code{"v8c"}).
 }
 \description{
 Downloads the v10 LTHFC map once, reads it, projects it, and keeps its fire cycle as \code{LTHFC} and each
 polygon's area in m^2 as \code{area}. Prepare it with \code{\link[=polygonClean]{polygonClean()}}; \code{\link[=landweb_area]{landweb_area()}} takes its outline.
 }
 \details{
-The download needs Google Drive credentials (the LandWeb service account in a pipeline session).
+v10 dropped areas the earlier v8c map covered (northern Manitoba, the Northwest Territories, Nunavut,
+British Columbia, Yukon and Ontario). With \code{addBack = TRUE} the parts of v8c outside v10 are added with
+v8c's fire cycles, so the LandWeb area is the union of both maps. Added pieces under 1 km^2 are
+dropped: they are differences in linework, not missing coverage.
+
+The downloads need Google Drive credentials (the LandWeb service account in a pipeline session).
 }

@@ -68,3 +68,54 @@ test_that("landweb_lthfc stops on a shapefile whose .dbf is cut short", {
   )
   expect_error(landweb_lthfc(dest), "2 complete records.*3 shapes")
 })
+
+test_that(".lthfc_add_back keeps v10 and adds only v8c's area outside it", {
+  v10 <- terra::vect(sf::st_sf(LTHFC = 100, geometry = sf::st_sfc(square(0, 0, 10e3), crs = 3400)))
+  v8c <- terra::vect(sf::st_sf(
+    LTHFC = c(60, 80),
+    geometry = sf::st_sfc(square(0, 0, 10e3), square(10e3, 0, 5e3), crs = 3400)
+  ))
+  out <- .lthfc_add_back(v10, v8c)
+  expect_setequal(out$source, c("v10", "v8c"))
+  expect_equal(out$LTHFC[out$source == "v10"], 100)
+  expect_equal(out$LTHFC[out$source == "v8c"], 80)
+  ## planar area: the squares sit near the origin, where geodesic and planar km^2 differ
+  expect_equal(sum(terra::expanse(out, transform = FALSE)) / 1e6, 100 + 25, tolerance = 1e-6)
+})
+
+test_that(".lthfc_add_back drops added pieces under minKm2", {
+  v10 <- terra::vect(sf::st_sf(LTHFC = 100, geometry = sf::st_sfc(square(0, 0, 10e3), crs = 3400)))
+  v8c <- terra::vect(sf::st_sf(LTHFC = 60, geometry = sf::st_sfc(square(0, 0, 10.04e3), crs = 3400)))
+  out <- .lthfc_add_back(v10, v8c, minKm2 = 1)
+  expect_identical(out$source, "v10")
+})
+
+test_that("landweb_lthfc stops on a source with no CRS", {
+  testthat::local_mocked_bindings(
+    drive_download_once = function(...) invisible(NULL),
+    archive_extract_once = function(...) invisible(NULL),
+    .package = "workflowtools"
+  )
+  dest <- withr::local_tempdir()
+  local_cut_shapefile(cols = list(LTFC10 = c(60, 100, 170)), dir = file.path(dest, "lthfc"))
+  v8c <- terra::vect(sf::st_sf(LTHFC = 60, geometry = sf::st_sfc(square(0, 0, 1), crs = 3400)))
+  terra::crs(v8c) <- ""
+  v8cDir <- file.path(dest, "lthfc", "v8c")
+  dir.create(v8cDir)
+  terra::writeVector(v8c, file.path(v8cDir, "landweb_ltfc_v8c.shp"))
+  expect_false(file.exists(file.path(v8cDir, "landweb_ltfc_v8c.prj")))
+  expect_error(landweb_lthfc(dest), "no coordinate reference system in .*landweb_ltfc_v8c")
+})
+
+test_that("landweb_lthfc without addBack returns v10 alone", {
+  testthat::local_mocked_bindings(
+    drive_download_once = function(...) invisible(NULL),
+    archive_extract_once = function(...) invisible(NULL),
+    .package = "workflowtools"
+  )
+  dest <- withr::local_tempdir()
+  local_cut_shapefile(cols = list(LTFC10 = c(60, 100, 170)), dir = file.path(dest, "lthfc"))
+  out <- landweb_lthfc(dest, addBack = FALSE)
+  expect_identical(unique(out$source), "v10")
+  expect_named(out, c("LTHFC", "area", "source"))
+})
