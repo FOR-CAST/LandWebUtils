@@ -20,23 +20,27 @@ studyAreaPartition(
 \item{jurisdictions}{the two-letter codes of the provinces and territories that get tiles, as in
 the \code{Province} layer of \code{\link[=nationalReportingLayers]{nationalReportingLayers()}}. Default \code{c("AB", "BC", "SK", "MB", "NT")}.}
 
-\item{...}{parameters of \code{\link[=build_studyarea_partition]{build_studyarea_partition()}}: \code{eco_field}, \code{ecoprovince_field},
-\code{exclude}, \code{cap_km2}, \code{min_km2}, \code{max_unit_km2} and \code{grid_m}. A value that differs from the
-cached partition's rebuilds it.}
+\item{...}{parameters of \code{\link[=build_studyarea_partition]{build_studyarea_partition()}}: \code{groups}, \code{pairs}, \code{eco_field},
+\code{ecoprovince_field}, \code{province_field}, \code{exclude}, \code{small_km2}, \code{max_km2}, \code{max_hull_ratio},
+\code{hull_buffer_m}, \code{sliver_km2}, \code{max_unit_km2} and \code{grid_m}. A value that differs from the
+cached partition's rebuilds it; \code{groups} and \code{pairs} (a table or a CSV path) count by their
+content.}
 
 \item{cache}{read and write the cache? \code{FALSE} always builds and writes nothing.}
 }
 \value{
 As \code{\link[=build_studyarea_partition]{build_studyarea_partition()}}: a list with \code{tiles} (\code{sf}) and \code{crosswalk} (the crosswalk
-of the tenures in \code{jurisdictions}), and attributes \code{over_cap} and \code{dropped_members}.
+of the tenures in \code{jurisdictions}), and attributes \code{proposal}, \code{log}, \code{over_limits} and
+\code{dropped_members}.
 }
 \description{
 Assembles the inputs of \code{\link[=build_studyarea_partition]{build_studyarea_partition()}} from the packaged prep helpers, builds the
 partition and keeps it under \code{destinationPath} as \code{studyAreaPartition.gpkg} (layer \code{tiles}) with a
 sidecar \code{studyAreaPartition.json}. The sidecar holds the md5 of every input file (the LTHFC maps,
 the tenure layer, the ecoregion, ecoprovince and ecodistrict layers and the province layer), every
-parameter, the target CRS, the version of this package (a fix to the builder changes the tiles),
-and the builder's attributes \code{over_cap} and \code{dropped_members}. A later call returns the cached
+parameter (the \code{groups} and \code{pairs} tables by the md5 of their content), the target CRS, the
+version of this package (a fix to the builder changes the tiles), and the builder's attributes
+\code{proposal}, \code{log}, \code{over_limits} and \code{dropped_members}. A later call returns the cached
 partition when all of these are the same, and rebuilds it when any differs or the cache cannot be
 read. Both files are written under temporary names and renamed into place. Calls that start at the
 same time on a cold cache each build; build once before running branches in parallel.
@@ -54,6 +58,7 @@ buffers of neighbouring groups;
 Ontario groups) has no tenure set. Every tenure in the jurisdictions counts as a partner tenure
 for now, including a few that are not;
 \item the ecoregions, ecodistricts and ecoprovinces (\code{\link[=prepEcoregionLayer]{prepEcoregionLayer()}}, \code{\link[=prepEcodistrictLayer]{prepEcodistrictLayer()}}
-and \code{\link[=prepEcoprovinceLayer]{prepEcoprovinceLayer()}}, field \code{ECOPROVINC}).
+and \code{\link[=prepEcoprovinceLayer]{prepEcoprovinceLayer()}}, field \code{ECOPROVINC}), and the provinces and territories of
+\code{jurisdictions} (the \code{Province} layer, field \code{Name}), whose borders cut the untenured land.
 }
 }

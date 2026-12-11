@@ -63,29 +63,54 @@ province_layer <- function(codes, geoms) {
   sf::st_sf(ECOPROVINC = codes, geometry = sf::st_sfc(geoms, crs = part_crs))
 }
 
+## A province and territory layer with the two-letter code column `Name`.
+jurisdiction_layer <- function(codes, geoms) {
+  sf::st_sf(Name = codes, geometry = sf::st_sfc(geoms, crs = part_crs))
+}
+
 ## Run the partition on `inputs` (area, eco, tenures, crosswalk, districts and, optionally,
-## ecoprovinces: one ecoprovince over everything if absent); `...` sets its sizes.
+## ecoprovinces and provinces: one of each over everything if absent, ecoprovince "9.1" and province
+## AB); `...` sets its parameters. The compactness ratio's buffer is 1 km unless given, as the
+## fixtures are km-scale.
 run_partition <- function(inputs, ...) {
-  provinces <- inputs$ecoprovinces
-  if (is.null(provinces)) {
-    provinces <- province_layer("P0", list(rect_km(-100, -100, 200, 200)))
+  ecoprovinces <- inputs$ecoprovinces
+  if (is.null(ecoprovinces)) {
+    ecoprovinces <- province_layer("9.1", list(rect_km(-100, -100, 200, 200)))
   }
-  out <- suppressMessages(build_studyarea_partition(
-    area = inputs$area,
-    eco = inputs$eco,
-    tenures = inputs$tenures,
-    crosswalk = inputs$crosswalk,
-    districts = inputs$districts,
-    ecoprovinces = provinces,
-    ...
+  provinces <- inputs$provinces
+  if (is.null(provinces)) {
+    provinces <- jurisdiction_layer("AB", list(rect_km(-100, -100, 200, 200)))
+  }
+  args <- utils::modifyList(list(hull_buffer_m = 1000), list(...))
+  out <- suppressMessages(do.call(
+    build_studyarea_partition,
+    c(
+      list(
+        area = inputs$area,
+        eco = inputs$eco,
+        tenures = inputs$tenures,
+        crosswalk = inputs$crosswalk,
+        districts = inputs$districts,
+        ecoprovinces = ecoprovinces,
+        provinces = provinces
+      ),
+      args
+    )
   ))
   list(inputs = inputs, out = out)
+}
+
+## The group of the tile holding the point (x, y), in km from the fixture origin.
+tile_at <- function(p, x, y) {
+  pt <- sf::st_sfc(sf::st_point(c(x, y) * 1000 + part_origin), crs = part_crs)
+  p$out$tiles$group[lengths(sf::st_intersects(p$out$tiles, pt)) > 0]
 }
 
 ## Three ecoregions in a row (Region One, Region Two, Mixed Grassland), each 20 x 30 km, with the
 ## area their lower 20 km. GroupA's tenure T1 (Region One) crosses into Region Two; GroupB's T2
 ## (Region Two) overlaps T1 by 3 x 7 km, reaches into the grassland and leaves the area by 2 km.
-## Ecoprovince P1 holds Regions One and Two, P2 the grassland.
+## Regions One and Two are in ecoprovince 9.1, the grassland in 10.1. Only the more-compact rule
+## merges groups here (`small_km2 = 0`).
 fixture_partition <- function() {
   inputs <- list(
     area = sfc_km(rect_km(0, 0, 60, 20)),
@@ -101,12 +126,32 @@ fixture_partition <- function() {
     ),
     districts = district_grid(0, 0, 60, 30, 10),
     ecoprovinces = province_layer(
-      c("P1", "P2"),
+      c("9.1", "10.1"),
       list(rect_km(0, 0, 40, 30), rect_km(40, 0, 60, 30))
     ),
     tenure_overlap_m2 = 3 * 7 * 1e6
   )
-  run_partition(inputs, cap_km2 = 1000, min_km2 = 1)
+  run_partition(inputs, small_km2 = 0, max_km2 = 10000)
+}
+
+## Three untenured ecoregions in a row, 10 km high: Aspen Parkland (ecozone 10; 9 km wide), Boreal
+## Transition and Mid-Boreal Uplands (both ecozone 9; 10 km wide), and apart from them the tenure
+## set Q: tenure TQ on half of ecoregion Q.
+row_inputs <- function() {
+  geoms <- list(
+    rect_km(1, 0, 10, 10),
+    rect_km(10, 0, 20, 10),
+    rect_km(20, 0, 30, 10),
+    rect_km(0, 50, 10, 60)
+  )
+  list(
+    area = sfc_km(rect_km(1, 0, 30, 10), rect_km(0, 50, 10, 60)),
+    eco = eco_layer(c("Aspen Parkland", "Boreal Transition", "Mid-Boreal Uplands", "Q"), geoms),
+    tenures = tenure_layer("TQ", list(rect_km(0, 50, 5, 60))),
+    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
+    districts = district_grid(0, 0, 30, 60, 5),
+    ecoprovinces = province_layer(c("10.2", "9.2", "9.2", "6.1"), geoms)
+  )
 }
 
 ## What the tiles must cover: the area less the excluded ecoregions' untenured land, plus every

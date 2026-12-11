@@ -1,3 +1,5 @@
+## ---- build_studyarea_partition(): coverage, tenures, units --------------------------------------
+
 test_that("every target cell is in exactly one tile, outside tenure overlaps", {
   p <- fixture_partition()
   tg <- target_area(p$inputs)
@@ -15,52 +17,23 @@ test_that("a tenure set stays whole in one tile that keeps its current group nam
   expect_identical(p$out$crosswalk, p$inputs$crosswalk)
 })
 
-test_that("an oversized ecoregion splits into ceiling(area / cap) contiguous parts", {
-  ## X is 30 x 10 km (300 km2) in 5 km ecodistricts, with a 40 km2 tenure set; cap 120 -> 3 parts
-  inputs <- list(
-    area = sfc_km(rect_km(0, 0, 30, 10)),
-    eco = eco_layer("X", list(rect_km(0, 0, 30, 10))),
-    tenures = tenure_layer("TX", list(rect_km(0, 0, 10, 4))),
-    crosswalk = partition_crosswalk("TX", "X", "X"),
-    districts = district_grid(0, 0, 30, 10, 5)
+test_that("tiles carry their ecoregions, units, compactness and provinces", {
+  ## GroupA: T1, Region One's land and the 10 km2 piece of Region Two boxed in by T1 and T2;
+  ## GroupB: T2 alone; RegionTwo: the rest of Region Two
+  tiles <- fixture_partition()$out$tiles
+  expect_identical(tiles$group, c("GroupA", "GroupB", "RegionTwo"))
+  expect_identical(
+    tiles$ecoregions,
+    c("Region One, Region Two", "Mixed Grassland, Region Two", "Region Two")
   )
-  tiles <- run_partition(inputs, cap_km2 = 120, min_km2 = 1)$out$tiles
-  expect_setequal(tiles$group[tiles$eco_unit == "X"], c("X", "X2", "X3"))
-  multi <- sf::st_cast(tiles[tiles$eco_unit == "X", ], "MULTIPOLYGON")
-  expect_true(all(lengths(sf::st_geometry(multi)) == 1L))
-  expect_true(all(tiles$area_km2[tiles$eco_unit == "X"] <= 120 + 40))
-})
-
-test_that("an untenured ecoregion split k ways is named token1..tokenk", {
-  ## Y is 20 x 10 km with no tenure; cap 120 -> 2 parts. Q holds the only tenure set, apart.
-  inputs <- list(
-    area = sfc_km(rect_km(0, 0, 20, 10), rect_km(0, 30, 10, 40)),
-    eco = eco_layer(c("Y", "Q"), list(rect_km(0, 0, 20, 10), rect_km(0, 30, 10, 40))),
-    tenures = tenure_layer("TQ", list(rect_km(0, 30, 5, 35))),
-    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
-    districts = district_grid(0, 0, 40, 40, 5)
-  )
-  tiles <- run_partition(inputs, cap_km2 = 120, min_km2 = 1)$out$tiles
-  expect_setequal(tiles$group[tiles$eco_unit == "Y"], c("Y1", "Y2"))
-})
-
-test_that("a part under min_km2 merges into the neighbour it shares most border with", {
-  ## P (5 x 4 km, 20 km2; min 25) shares 14 km of border with Q, a U around it, and 4 km with the
-  ## 3 km strip R, whose centroid is nearer P's (4 km vs 11 km)
-  q <- Reduce(
-    sf::st_union,
-    list(rect_km(0, 0, 20, 10), rect_km(20, 0, 25, 2), rect_km(20, 6, 25, 10))
-  )
-  eco <- eco_layer(c("Q", "P", "R"), list(q, rect_km(20, 2, 25, 6), rect_km(25, 0, 28, 10)))
-  inputs <- list(
-    area = sfc_km(rect_km(0, 0, 28, 10)),
-    eco = eco,
-    tenures = tenure_layer("TQ", list(rect_km(0, 0, 5, 5))),
-    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
-    districts = district_grid(0, 0, 30, 10, 5)
-  )
-  p <- run_partition(inputs, cap_km2 = 1000, min_km2 = 25)
-  expect_true(sf::st_covered_by(eco_geom(p, "P"), tile_geom(p, "Q"), sparse = FALSE)[1, 1])
+  expect_identical(tiles$eco_unit, c("Region One", "Region Two", "Region Two"))
+  expect_identical(tiles$ecoprovince, c("9.1", "9.1", "9.1"))
+  expect_identical(tiles$units, c(3L, 1L, 1L))
+  expect_identical(tiles$provinces, c("AB", "AB", "AB"))
+  expect_identical(tiles$tenured, c(TRUE, TRUE, FALSE))
+  expect_identical(tiles$members, c("T1", "T2", ""))
+  ## T2 alone: 23 x 14 km, its hull itself, buffered by 1 km
+  expect_equal(tiles$hull_ratio[2], (322 + 2 * 37 + pi) / 322, tolerance = 1e-3)
 })
 
 test_that("excluded ecoregions keep their tenures but lose their untenured land", {
@@ -80,33 +53,14 @@ test_that("excluded ecoregions keep their tenures but lose their untenured land"
     ),
     districts = district_grid(0, 0, 40, 10, 5)
   )
-  p <- run_partition(inputs, cap_km2 = 1000, min_km2 = 1)
+  p <- run_partition(inputs, max_km2 = 1000)
   expect_equal(area_km2(sf::st_union(p$out$tiles)), 200 + 30 + 30, tolerance = 1e-6)
 })
 
-test_that("a unit over max_unit_km2 is cut on the grid before splitting", {
-  ## W (20 x 10 km) lies in one ecodistrict, so it is one 200 km2 unit until the 5 km grid cuts it
-  inputs <- list(
-    area = sfc_km(rect_km(0, 0, 20, 10), rect_km(0, 30, 10, 40)),
-    eco = eco_layer(c("W", "Q"), list(rect_km(0, 0, 20, 10), rect_km(0, 30, 10, 40))),
-    tenures = tenure_layer("TQ", list(rect_km(0, 30, 5, 35))),
-    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
-    districts = sf::st_sf(ECODISTRIC = 1L, geometry = sfc_km(rect_km(0, 0, 50, 50)))
-  )
-  tiles <- run_partition(
-    inputs,
-    cap_km2 = 120,
-    min_km2 = 1,
-    max_unit_km2 = 50,
-    grid_m = 5000
-  )$out$tiles
-  expect_true(all(tiles$area_km2[tiles$eco_unit == "W"] < 120))
-})
-
 test_that("a reversed-ring tenure keeps its full area", {
-  ## TR's true outline (10-30 x 0-10 km) is stored as a hole of a 2 x 2 km "exterior" ring, the
-  ## fault in the v10 tenure layer: sf reads its area as -396 km2 and sf::st_make_valid() drops
-  ## it. Repaired, it is 396 km2 and its group's tile is Region E1 plus TR's half in E2.
+  ## TR's true outline (10-30 x 0-10 km, less a 2 x 2 km hole) is stored as a hole of the 2 x 2 km
+  ## "exterior" ring, the fault in the v10 tenure layer: sf reads its area as -196 km2 and
+  ## sf::st_make_valid() drops it. Repaired, its unit is 196 km2 and its tile covers it.
   tr <- sf::st_polygon(list(ring_km(12, 4, 14, 6), ring_km(10, 0, 30, 10)))
   inputs <- list(
     area = sfc_km(rect_km(0, 0, 40, 10)),
@@ -115,24 +69,27 @@ test_that("a reversed-ring tenure keeps its full area", {
     crosswalk = partition_crosswalk("TR", "GroupR", "E1"),
     districts = district_grid(0, 0, 40, 10, 10)
   )
-  p <- run_partition(inputs, cap_km2 = 1000, min_km2 = 1)
-  expect_equal(area_km2(tile_geom(p, "GroupR")), 300, tolerance = 1e-6)
+  p <- run_partition(inputs, max_km2 = 1000)
+  prop <- attr(p$out, "proposal")
+  expect_equal(prop$area_km2[prop$unit_id == "TR"], 196, tolerance = 5e-3)
+  expect_identical(c(tile_at(p, 11, 1), tile_at(p, 29, 9)), c("GroupR", "GroupR"))
 })
 
-test_that("a disjoint ecoregion's pieces are all assigned", {
-  ## Z is a 20 x 10 km block plus a 1 km2 island 10 km away; cap 120 -> 2 parts grown in the block
+test_that("a disjoint ecoregion's pieces are all assigned, and an isolated small one is reported", {
+  ## Z is a 20 x 10 km block plus a 2 km2 island 10 km away
   inputs <- list(
-    area = sfc_km(rect_km(0, 0, 20, 10), rect_km(30, 0, 31, 1), rect_km(0, 30, 10, 40)),
+    area = sfc_km(rect_km(0, 0, 20, 10), rect_km(30, 0, 32, 1), rect_km(0, 30, 10, 40)),
     eco = eco_layer(
       c("Z", "Z", "Q"),
-      list(rect_km(0, 0, 20, 10), rect_km(30, 0, 31, 1), rect_km(0, 30, 10, 40))
+      list(rect_km(0, 0, 20, 10), rect_km(30, 0, 32, 1), rect_km(0, 30, 10, 40))
     ),
     tenures = tenure_layer("TQ", list(rect_km(0, 30, 5, 35))),
     crosswalk = partition_crosswalk("TQ", "Q", "Q"),
     districts = district_grid(0, 0, 40, 40, 5)
   )
-  p <- run_partition(inputs, cap_km2 = 120, min_km2 = 5)
-  expect_equal(area_km2(p$out$tiles[p$out$tiles$eco_unit == "Z", ]), 201, tolerance = 1e-6)
+  p <- run_partition(inputs, small_km2 = 50, max_km2 = 1000)
+  expect_equal(area_km2(p$out$tiles[p$out$tiles$eco_unit == "Z", ]), 202, tolerance = 1e-6)
+  expect_true(any(grepl("Z_AB_2 .* left alone: no neighbour", attr(p$out, "log"))))
 })
 
 test_that("units meeting only at a corner are not neighbours", {
@@ -152,53 +109,226 @@ test_that("a crosswalk eco_unit missing from eco is an error", {
   expect_error(run_partition(inputs), "not in `eco\\$REGION_NAM`: .X Region.")
 })
 
-test_that("a far piece of an ecoregion does not push the rest over the cap", {
-  ## Z is a 19 x 10 km block (190 km2) plus a 1 x 10 km piece 50 km away; cap 120. Seeding the far
-  ## piece would leave all 190 km2 of the block to the other part.
-  z <- list(rect_km(0, 0, 19, 10), rect_km(69, 0, 70, 10))
+test_that("untenured land is cut into pieces at province borders", {
+  ## Eco East spans AB (x 0-20 km) and SK (x 20-35 km); its last 5 km lie in no province
   inputs <- list(
-    area = sfc_km(c(z, list(rect_km(0, 30, 10, 40)))),
-    eco = eco_layer(c("Z", "Z", "Q"), c(z, list(rect_km(0, 30, 10, 40)))),
+    area = sfc_km(rect_km(0, 0, 40, 10), rect_km(0, 50, 10, 60)),
+    eco = eco_layer(c("Eco East", "Q"), list(rect_km(0, 0, 40, 10), rect_km(0, 50, 10, 60))),
+    tenures = tenure_layer("TQ", list(rect_km(0, 50, 10, 60))),
+    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
+    districts = district_grid(0, 0, 40, 60, 10),
+    provinces = jurisdiction_layer(
+      c("AB", "SK"),
+      list(rect_km(-10, -10, 20, 70), rect_km(20, -10, 35, 70))
+    )
+  )
+  p <- run_partition(inputs, max_km2 = 1000)
+  prop <- attr(p$out, "proposal")
+  e <- prop[prop$ecoregion == "Eco East", ]
+  e <- e[order(e$unit_id), ]
+  expect_identical(e$unit_id, c("EcoEast_AB_1", "EcoEast_NA_1", "EcoEast_SK_1"))
+  expect_identical(e$province, c("AB", NA, "SK"))
+  expect_equal(e$area_km2, c(200, 50, 150), tolerance = 5e-3)
+  expect_message(
+    do.call(
+      build_studyarea_partition,
+      c(
+        inputs[c("area", "eco", "tenures", "crosswalk", "districts", "provinces")],
+        list(
+          ecoprovinces = province_layer("9.1", list(rect_km(-100, -100, 200, 200))),
+          pairs = NULL,
+          exclude = character(0),
+          hull_buffer_m = 1000
+        )
+      )
+    ),
+    "km2 of untenured land lies in no province"
+  )
+})
+
+test_that("a piece under sliver_km2 joins the unit nearest its centroid", {
+  ## S (1 x 0.5 km, 0.5 km2) lies in a notch of B; its centroid is 0.25 km from B, 0.5 km from A
+  b <- sf::st_difference(rect_km(10, 0, 20, 10), rect_km(10, 0, 11, 0.5))
+  geoms <- list(rect_km(0, 0, 10, 10), rect_km(10, 0, 11, 0.5), b, rect_km(0, 50, 10, 60))
+  inputs <- list(
+    area = sfc_km(rect_km(0, 0, 20, 10), rect_km(0, 50, 10, 60)),
+    eco = eco_layer(c("A", "S", "B", "Q"), geoms),
+    tenures = tenure_layer("TQ", list(rect_km(0, 50, 10, 60))),
+    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
+    districts = district_grid(0, 0, 20, 60, 10)
+  )
+  ## max_km2 = 150 keeps A and B apart
+  p <- run_partition(inputs, max_km2 = 150)
+  prop <- attr(p$out, "proposal")
+  expect_false("S" %in% prop$ecoregion)
+  expect_identical(tile_at(p, 10.5, 0.25), tile_at(p, 15, 5))
+  expect_false(identical(tile_at(p, 10.5, 0.25), tile_at(p, 5, 5)))
+})
+
+test_that("unit ids are readable, numbered by descending area, and the result is reproducible", {
+  ## GroupT's tenure T cuts Big Lake Plain in two: 120 km2 to the west, 100 km2 to the east
+  inputs <- list(
+    area = sfc_km(rect_km(0, 0, 30, 10)),
+    eco = eco_layer("Big Lake Plain", list(rect_km(0, 0, 30, 10))),
+    tenures = tenure_layer("T", list(rect_km(12, 0, 20, 10))),
+    crosswalk = partition_crosswalk("T", "GroupT", "Big Lake Plain"),
+    districts = district_grid(0, 0, 30, 10, 5)
+  )
+  p1 <- run_partition(inputs, max_km2 = 1000)
+  p2 <- run_partition(inputs, max_km2 = 1000)
+  prop <- attr(p1$out, "proposal")
+  expect_named(
+    prop,
+    c("unit_id", "group", "unit_type", "ecoregion", "ecozone", "province", "area_km2")
+  )
+  prop <- prop[order(-prop$area_km2), ]
+  expect_identical(prop$unit_id, c("BigLakePlain_AB_1", "BigLakePlain_AB_2", "T"))
+  expect_identical(prop$unit_type, c("piece", "piece", "tenure"))
+  expect_identical(prop$ecozone, c("9", "9", "9"))
+  expect_identical(attr(p1$out, "proposal"), attr(p2$out, "proposal"))
+  expect_identical(sf::st_drop_geometry(p1$out$tiles), sf::st_drop_geometry(p2$out$tiles))
+})
+
+test_that("group names follow the ecoregion token, province and position", {
+  ## Aspen Parkland: one group in AB, two in SK (north and south); Selwyn Lake Upland: three in MB;
+  ## Hay River Lowland: a kept tenure-set name and one other group; Kazan River Upland: one group
+  g <- data.frame(
+    kept = c(NA, NA, NA, NA, NA, NA, "HayRiverLowland", NA, NA),
+    token = c(
+      "AspenParkland",
+      "AspenParkland",
+      "AspenParkland",
+      "SelwynLakeUpland",
+      "SelwynLakeUpland",
+      "SelwynLakeUpland",
+      "HayRiverLowland",
+      "HayRiverLowland",
+      "KazanRiverUpland"
+    ),
+    province = c("AB", "SK", "SK", "MB", "MB", "MB", "AB", "NT", "MB"),
+    x = c(0, 0, 10, 0, 0, 0, 0, 0, 0),
+    y = c(0, -50, 100, 0, 0, 0, 0, 0, 0),
+    area = c(1, 1, 1, 3, 1, 2, 1, 1, 1),
+    stringsAsFactors = FALSE
+  )
+  expect_identical(
+    .nameGroups(g),
+    c(
+      "AspenParklandAB",
+      "AspenParklandSKS",
+      "AspenParklandSKN",
+      "SelwynLakeUplandMB1",
+      "SelwynLakeUplandMB3",
+      "SelwynLakeUplandMB2",
+      "HayRiverLowland",
+      "HayRiverLowlandNT",
+      "KazanRiverUpland"
+    )
+  )
+  ## two groups side by side are east and west
+  g2 <- data.frame(
+    kept = NA,
+    token = "E",
+    province = "AB",
+    x = c(0, 60),
+    y = c(5, 0),
+    area = 1,
+    stringsAsFactors = FALSE
+  )
+  expect_identical(.nameGroups(g2), c("EABW", "EABE"))
+})
+
+test_that("the compactness ratio is the buffered convex hull's area over the land's", {
+  ## a 10 x 10 km square buffered by 1 km: 100 + 4 * 10 * 1 + pi km2
+  sq <- rbind(c(0, 0), c(1e4, 0), c(1e4, 1e4), c(0, 1e4))
+  expect_equal(.hullRatio(sq, 100, 1000), (100 + 40 + pi) / 100)
+})
+
+## ---- build_studyarea_partition(): splits ---------------------------------------------------------
+
+test_that("a piece over max_km2 splits along ecodistrict lines into contiguous parts", {
+  ## X is 30 x 10 km (300 km2) in 5 km ecodistricts, with a 40 km2 tenure set; its 260 km2 piece is
+  ## over max_km2 = 120, so it splits in three
+  inputs <- list(
+    area = sfc_km(rect_km(0, 0, 30, 10)),
+    eco = eco_layer("X", list(rect_km(0, 0, 30, 10))),
+    tenures = tenure_layer("TX", list(rect_km(0, 0, 10, 4))),
+    crosswalk = partition_crosswalk("TX", "X", "X"),
+    districts = district_grid(0, 0, 30, 10, 5)
+  )
+  p <- run_partition(inputs, small_km2 = 0, max_km2 = 120)
+  prop <- attr(p$out, "proposal")
+  expect_setequal(prop$unit_id[prop$unit_type == "part"], c("X_AB_1_1", "X_AB_1_2", "X_AB_1_3"))
+  parts <- p$out$tiles[p$out$tiles$group %in% prop$group[prop$unit_type == "part"], ]
+  expect_length(parts$group, 3L)
+  expect_true(all(parts$area_km2 <= 120))
+  multi <- sf::st_cast(parts, "MULTIPOLYGON")
+  expect_true(all(lengths(sf::st_geometry(multi)) == 1L))
+})
+
+test_that("a unit over max_unit_km2 is cut on the grid before splitting", {
+  ## W (20 x 10 km) lies in one ecodistrict, so it can split only along the 5 km grid
+  inputs <- list(
+    area = sfc_km(rect_km(0, 0, 20, 10), rect_km(0, 30, 10, 40)),
+    eco = eco_layer(c("W", "Q"), list(rect_km(0, 0, 20, 10), rect_km(0, 30, 10, 40))),
     tenures = tenure_layer("TQ", list(rect_km(0, 30, 5, 35))),
     crosswalk = partition_crosswalk("TQ", "Q", "Q"),
-    districts = district_grid(0, 0, 70, 40, 5)
+    districts = sf::st_sf(ECODISTRIC = 1L, geometry = sfc_km(rect_km(0, 0, 50, 50)))
   )
-  tiles <- run_partition(inputs, cap_km2 = 120, min_km2 = 5)$out$tiles
-  expect_true(all(tiles$area_km2[tiles$eco_unit == "Z"] <= 120))
+  tiles <- run_partition(
+    inputs,
+    small_km2 = 0,
+    max_km2 = 120,
+    max_unit_km2 = 50,
+    grid_m = 5000
+  )$out$tiles
+  w <- tiles$area_km2[tiles$eco_unit == "W"]
+  expect_length(w, 2L)
+  expect_true(all(w < 120))
 })
 
-test_that("a piece over the cap splits on its own and the rest is packed beside it", {
-  ## W is a 130 km2 piece and a 70 km2 piece, apart, in 1 km districts; cap 120. The big piece
-  ## splits in two (about 65 km2 each); the small one fits beside neither, so it is a third part.
-  w <- list(rect_km(0, 0, 13, 10), rect_km(30, 0, 37, 10))
+test_that("a piece whose buffered hull is too large for its land splits into compact parts", {
+  ## L is two 40 x 4 km arms meeting at a corner: buffered hull / land 3.6, over 2.5. Along its 2 km
+  ## ecodistricts it splits into two parts within the limit, which are not merged back.
+  l <- sf::st_union(rect_km(0, 0, 40, 4), rect_km(0, 4, 4, 40))
   inputs <- list(
-    area = sfc_km(c(w, list(rect_km(0, 30, 10, 40)))),
-    eco = eco_layer(c("W", "W", "Q"), c(w, list(rect_km(0, 30, 10, 40)))),
-    tenures = tenure_layer("TQ", list(rect_km(0, 30, 5, 35))),
+    area = sfc_km(l, rect_km(60, 60, 70, 70)),
+    eco = eco_layer(c("L", "Q"), list(l, rect_km(60, 60, 70, 70))),
+    tenures = tenure_layer("TQ", list(rect_km(60, 60, 70, 70))),
     crosswalk = partition_crosswalk("TQ", "Q", "Q"),
-    districts = district_grid(0, 0, 40, 40, 1)
+    districts = district_grid(0, 0, 70, 70, 2)
   )
-  tiles <- run_partition(inputs, cap_km2 = 120, min_km2 = 5)$out$tiles
-  expect_length(tiles$group[tiles$eco_unit == "W"], 3L)
-  expect_true(all(tiles$area_km2[tiles$eco_unit == "W"] < 120))
+  p <- run_partition(inputs, small_km2 = 0, max_km2 = 1000)
+  prop <- attr(p$out, "proposal")
+  parts <- prop[prop$ecoregion == "L", ]
+  expect_setequal(parts$unit_id, c("L_AB_1_1", "L_AB_1_2"))
+  expect_true(all(parts$unit_type == "part"))
+  expect_length(unique(parts$group), 2L)
+  lt <- p$out$tiles[p$out$tiles$group %in% parts$group, ]
+  expect_true(all(lt$hull_ratio <= 2.5))
+  expect_true(all(lengths(sf::st_geometry(sf::st_cast(lt, "MULTIPOLYGON"))) == 1L))
+  expect_true(any(grepl("^split L_AB_1 .* into 2 parts", attr(p$out, "log"))))
 })
 
-test_that("an ecoregion under the cap stays one tile, however many pieces it has", {
-  ## V is three separate pieces (40, 20 and 20 km2), the middle one holding V's tenure set
-  v <- list(rect_km(0, 0, 8, 5), rect_km(20, 0, 24, 5), rect_km(40, 0, 44, 5))
+test_that("a tenure set over the limits splits into groups of whole tenures", {
+  ## set G is T1 and T2, 50 km apart: buffered hull / land 4.3; each tenure alone is 1.4. Neither
+  ## part holds the whole set, so neither keeps its name: both are E in AB, told apart by position.
   inputs <- list(
-    area = sfc_km(v),
-    eco = eco_layer(c("V", "V", "V"), v),
-    tenures = tenure_layer("TV", list(rect_km(20, 0, 22, 5))),
-    crosswalk = partition_crosswalk("TV", "V", "V"),
-    districts = district_grid(0, 0, 45, 5, 5)
+    area = sfc_km(rect_km(0, 0, 10, 10), rect_km(60, 0, 70, 10)),
+    eco = eco_layer("E", list(rect_km(0, 0, 70, 10))),
+    tenures = tenure_layer(c("T1", "T2"), list(rect_km(0, 0, 10, 10), rect_km(60, 0, 70, 10))),
+    crosswalk = partition_crosswalk(c("T1", "T2"), c("G", "G"), c("E", "E")),
+    districts = district_grid(0, 0, 70, 10, 5)
   )
-  tiles <- run_partition(inputs, cap_km2 = 120, min_km2 = 5)$out$tiles
-  expect_identical(tiles$group, "V")
+  p <- run_partition(inputs, small_km2 = 0, max_km2 = 1000)
+  expect_identical(c(tile_at(p, 5, 5), tile_at(p, 65, 5)), c("EABW", "EABE"))
+  expect_true(sf::st_covered_by(tenure_geom(p, "T1"), tile_geom(p, "EABW"), sparse = FALSE)[1, 1])
+  expect_true(sf::st_covered_by(tenure_geom(p, "T2"), tile_geom(p, "EABE"), sparse = FALSE)[1, 1])
+  expect_true(any(grepl("^split G .* into 2 parts", attr(p$out, "log"))))
 })
 
-test_that("tiles over the cap are warned about and named in attr(, \"over_cap\")", {
-  ## G's tenure set is 150 km2, over the 120 km2 cap, and cannot be split
+test_that("a tenure over the limits is never cut; its group is named in attr(, \"over_limits\")", {
+  ## G's one tenure is 150 km2, over max_km2 = 120
   inputs <- list(
     area = sfc_km(rect_km(0, 0, 20, 10)),
     eco = eco_layer("G", list(rect_km(0, 0, 20, 10))),
@@ -206,50 +336,14 @@ test_that("tiles over the cap are warned about and named in attr(, \"over_cap\")
     crosswalk = partition_crosswalk("TG", "G", "G"),
     districts = district_grid(0, 0, 20, 10, 5)
   )
-  expect_warning(p <- run_partition(inputs, cap_km2 = 120, min_km2 = 5), "over `cap_km2`")
-  expect_identical(attr(p$out, "over_cap"), "G")
-})
-
-## P (20 km2; min 25) shares 14 km of border with Q, a U around it, and 4 km with the strip R
-merge_inputs <- function(provinces) {
-  q <- Reduce(
-    sf::st_union,
-    list(rect_km(0, 0, 20, 10), rect_km(20, 0, 25, 2), rect_km(20, 6, 25, 10))
-  )
-  eco <- list(q, rect_km(20, 2, 25, 6), rect_km(25, 0, 28, 10))
-  list(
-    area = sfc_km(rect_km(0, 0, 28, 10)),
-    eco = eco_layer(c("Q", "P", "R"), eco),
-    tenures = tenure_layer("TQ", list(rect_km(0, 0, 5, 5))),
-    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
-    districts = district_grid(0, 0, 30, 10, 5),
-    ecoprovinces = province_layer(provinces, eco)
-  )
-}
-
-test_that("a small part merges only within its ecoprovince", {
-  ## P and R are in ecoprovince A, Q in B: P goes to R, though it shares more border with Q
-  p <- run_partition(merge_inputs(c("B", "A", "A")), cap_km2 = 1000, min_km2 = 25)
-  expect_true(sf::st_covered_by(eco_geom(p, "P"), tile_geom(p, "R"), sparse = FALSE)[1, 1])
-})
-
-test_that("a small part with no neighbour in its ecoprovince stays its own tile", {
-  ## P is in ecoprovince A, its neighbours Q and R in B
-  p <- run_partition(merge_inputs(c("B", "A", "B")), cap_km2 = 1000, min_km2 = 25)
-  expect_equal(area_km2(tile_geom(p, "P")), 20, tolerance = 1e-6)
-})
-
-test_that("tiles carry their ecoprovince and every ecoregion with land in them", {
-  ## GroupA: Region One plus T1's part in Region Two; GroupB: Region Two plus T2's part in the
-  ## grassland. Both are of Region One's and Region Two's ecoprovince, P1.
-  tiles <- fixture_partition()$out$tiles
-  expect_identical(tiles$ecoprovince, c("P1", "P1"))
-  expect_identical(tiles$ecoregions, c("Region One, Region Two", "Mixed Grassland, Region Two"))
+  p <- run_partition(inputs, small_km2 = 0, max_km2 = 120)
+  expect_identical(attr(p$out, "over_limits"), "G")
+  expect_true(sf::st_covered_by(tenure_geom(p, "TG"), tile_geom(p, "G"), sparse = FALSE)[1, 1])
 })
 
 test_that("a tenure the crosswalk dropped is never cut, even across a split", {
-  ## D (6 x 5 km) is in no crosswalk group. It crosses the 5 km ecodistrict lines and x = 20 km,
-  ## where X (300 km2, cap 130 -> 3 parts) splits when D is treated as untenured land.
+  ## D (6 x 5 km) is in no crosswalk group. It crosses the 5 km ecodistrict lines in X, whose
+  ## untenured land (230 km2) is over max_km2 = 130 and splits in two.
   inputs <- list(
     area = sfc_km(rect_km(0, 0, 30, 10)),
     eco = eco_layer("X", list(rect_km(0, 0, 30, 10))),
@@ -257,7 +351,8 @@ test_that("a tenure the crosswalk dropped is never cut, even across a split", {
     crosswalk = partition_crosswalk("TX", "X", "X"),
     districts = district_grid(0, 0, 30, 10, 5)
   )
-  p <- run_partition(inputs, cap_km2 = 130, min_km2 = 1)
+  p <- run_partition(inputs, small_km2 = 0, max_km2 = 130)
+  expect_true(any(grepl("^split X_AB_1 ", attr(p$out, "log"))))
   expect_true(any(sf::st_covered_by(tenure_geom(p, "D"), p$out$tiles, sparse = FALSE)))
 })
 
@@ -270,7 +365,7 @@ test_that("a tenure the crosswalk dropped goes whole to the tenure set it overla
     crosswalk = partition_crosswalk("T", "G1", "E1"),
     districts = district_grid(0, 0, 40, 10, 5)
   )
-  p <- run_partition(inputs, cap_km2 = 1000, min_km2 = 1)
+  p <- run_partition(inputs, max_km2 = 1000)
   expect_true(sf::st_covered_by(tenure_geom(p, "D"), tile_geom(p, "G1"), sparse = FALSE)[1, 1])
   expect_identical(attr(p$out, "dropped_members")$tile, "G1")
 })
@@ -285,8 +380,44 @@ test_that("the whole-tenure check stops on a tenure split between tiles", {
   expect_error(.checkTenuresWhole(members, tiles), "M \\(tile A\\): 50")
 })
 
-test_that("an ecoregion over 120,000 km2 is one tile by default (no RAM-driven split)", {
-  ## X is 400 x 400 km (160,000 km2) in 100 km ecodistricts, with a tenure set in one corner
+## ---- build_studyarea_partition(): merges ---------------------------------------------------------
+
+test_that("groups join only ecoregions of one ecozone or an allowed pair", {
+  ## the default pairs allow Aspen Parkland (ecozone 10), the smallest, with Boreal Transition (9);
+  ## Mid-Boreal Uplands (9) cannot join them, as it and Aspen Parkland are neither in one ecozone
+  ## nor a pair
+  p <- run_partition(row_inputs(), small_km2 = 150, max_km2 = 1000)
+  expect_identical(tile_at(p, 5, 5), tile_at(p, 15, 5))
+  expect_false(identical(tile_at(p, 5, 5), tile_at(p, 25, 5)))
+  expect_true(any(grepl("MidBorealUplands_AB_1 .* left alone: no compatible", attr(p$out, "log"))))
+  ## with no pairs, Boreal Transition joins Mid-Boreal Uplands instead
+  none <- data.frame(ecoregion_a = character(0), ecoregion_b = character(0))
+  q <- run_partition(row_inputs(), pairs = none, small_km2 = 150, max_km2 = 1000)
+  expect_identical(tile_at(q, 15, 5), tile_at(q, 25, 5))
+  expect_false(identical(tile_at(q, 5, 5), tile_at(q, 15, 5)))
+})
+
+test_that("two thin parallel strips of one ecozone merge into a more compact group", {
+  ## each strip's buffered hull / land is 1.74, both together 1.40; neither is under small_km2
+  strips <- list(rect_km(0, 0, 40, 3), rect_km(0, 3, 40, 6))
+  geoms <- c(strips, list(rect_km(0, 50, 10, 60)))
+  inputs <- list(
+    area = sfc_km(geoms),
+    eco = eco_layer(c("Eastern Ranges", "Western Ranges", "Q"), geoms),
+    tenures = tenure_layer("TQ", list(rect_km(0, 50, 10, 60))),
+    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
+    districts = district_grid(0, 0, 40, 60, 10),
+    ecoprovinces = province_layer(c("14.4", "14.4", "6.1"), geoms)
+  )
+  p <- run_partition(inputs, small_km2 = 10, max_km2 = 1000)
+  expect_identical(tile_at(p, 20, 1.5), tile_at(p, 20, 4.5))
+  ## not when the merged group would be over max_km2
+  q <- run_partition(inputs, small_km2 = 10, max_km2 = 200)
+  expect_false(identical(tile_at(q, 20, 1.5), tile_at(q, 20, 4.5)))
+})
+
+test_that("the default limits keep a compact 160,000 km2 ecoregion whole with its tenure set", {
+  ## X is 400 x 400 km in 100 km ecodistricts, with a 2,500 km2 tenure set in one corner
   inputs <- list(
     area = sfc_km(rect_km(0, 0, 400, 400)),
     eco = eco_layer("X", list(rect_km(0, 0, 400, 400))),
@@ -294,21 +425,92 @@ test_that("an ecoregion over 120,000 km2 is one tile by default (no RAM-driven s
     crosswalk = partition_crosswalk("TX", "X", "X"),
     districts = district_grid(0, 0, 400, 400, 100)
   )
-  p <- run_partition(inputs)
+  p <- run_partition(inputs, hull_buffer_m = 20000)
   expect_identical(p$out$tiles$group, "X")
   expect_gt(p$out$tiles$area_km2, 120000)
-  expect_identical(attr(p$out, "over_cap"), character(0))
+  expect_identical(attr(p$out, "over_limits"), character(0))
 })
 
+## ---- build_studyarea_partition(): the groups table ----------------------------------------------
+
+test_that("a groups table replaces the proposal", {
+  inputs <- row_inputs()
+  p <- run_partition(inputs, small_km2 = 150, max_km2 = 1000)
+  prop <- attr(p$out, "proposal")
+  tab <- prop[, c("unit_id", "group")]
+  tab$group[tab$unit_id %in% c("BorealTransition_AB_1", "MidBorealUplands_AB_1")] <- "Boreal"
+  tab$group[tab$unit_id == "AspenParkland_AB_1"] <- "Parkland"
+  expect_no_warning(q <- run_partition(inputs, groups = tab, small_km2 = 150, max_km2 = 1000))
+  expect_identical(q$out$tiles$group, c("Boreal", "Parkland", "Q"))
+  expect_identical(c(tile_at(q, 15, 5), tile_at(q, 25, 5)), c("Boreal", "Boreal"))
+  ## the proposal is returned as before
+  expect_identical(attr(q$out, "proposal"), prop)
+  ## a CSV file of the table gives the same tiles
+  f <- withr::local_tempfile(fileext = ".csv")
+  utils::write.csv(tab, f, row.names = FALSE)
+  r <- run_partition(inputs, groups = f, small_km2 = 150, max_km2 = 1000)
+  expect_identical(sf::st_drop_geometry(r$out$tiles), sf::st_drop_geometry(q$out$tiles))
+})
+
+test_that("a groups table with unknown, missing or repeated units is an error", {
+  inputs <- row_inputs()
+  prop <- attr(run_partition(inputs, small_km2 = 150, max_km2 = 1000)$out, "proposal")
+  tab <- prop[, c("unit_id", "group")]
+  extra <- rbind(tab, data.frame(unit_id = "Nowhere_AB_9", group = "Q"))
+  expect_error(run_partition(inputs, groups = extra), "unknown unit.*Nowhere_AB_9")
+  expect_error(
+    run_partition(inputs, groups = tab[tab$unit_id != "AspenParkland_AB_1", ]),
+    "missing.*AspenParkland_AB_1"
+  )
+  expect_error(
+    run_partition(inputs, groups = rbind(tab, tab[1, ])),
+    paste0("more than once.*", tab$unit_id[1])
+  )
+  bad <- tab
+  bad$group[1] <- "Not a name"
+  expect_error(run_partition(inputs, groups = bad), "Not a name")
+})
+
+test_that("a groups table that breaks compatibility, contiguity or the limits is warned about", {
+  inputs <- row_inputs()
+  prop <- attr(run_partition(inputs, small_km2 = 150, max_km2 = 1000)$out, "proposal")
+  tab <- prop[, c("unit_id", "group")]
+  row <- c("AspenParkland_AB_1", "BorealTransition_AB_1", "MidBorealUplands_AB_1")
+  tab$group[tab$unit_id %in% row] <- "Row"
+  expect_warning(
+    run_partition(inputs, groups = tab, small_km2 = 150, max_km2 = 1000),
+    "Row: ecoregions not compatible: Aspen Parkland, Mid-Boreal Uplands"
+  )
+  expect_warning(
+    run_partition(inputs, groups = tab, small_km2 = 150, max_km2 = 250),
+    "Row: .*over max_km2"
+  )
+  apart <- prop[, c("unit_id", "group")]
+  apart$group[apart$unit_id == "AspenParkland_AB_1"] <- "Q"
+  expect_warning(
+    run_partition(inputs, groups = apart, small_km2 = 150, max_km2 = 1000),
+    "Q: not contiguous"
+  )
+})
 ## ---- studyAreaPartition(): the cache ------------------------------------------------------------
 
 ## A stand-in for the builder that counts its calls in `counter$n` and returns two tiles, with the
 ## attributes the real one sets. It has the real builder's formals, so the cache key sees the same
 ## parameters.
-counting_builder <- function(counter, over_cap = "B", dropped = NULL, crs = part_crs) {
+counting_builder <- function(counter, over_limits = "B", dropped = NULL, crs = part_crs) {
   if (is.null(dropped)) {
     dropped <- data.frame(fma_name = "D1", area_km2 = 12.5, tile = "A", stringsAsFactors = FALSE)
   }
+  proposal <- data.frame(
+    unit_id = c("t1", "B_AB_1"),
+    group = c("A", "B"),
+    unit_type = c("tenure", "piece"),
+    ecoregion = c("A", "B"),
+    ecozone = c("9", NA),
+    province = c("AB", NA),
+    area_km2 = c(100, 99.5),
+    stringsAsFactors = FALSE
+  )
   f <- function() {
     counter$n <- counter$n + 1L
     out <- list(
@@ -319,12 +521,17 @@ counting_builder <- function(counter, over_cap = "B", dropped = NULL, crs = part
         ecoregions = c("A", "B"),
         tenured = c(TRUE, FALSE),
         members = c("t1", ""),
+        units = c(1L, 1L),
+        hull_ratio = c(1.5, 2.6),
+        provinces = c("AB", ""),
         area_km2 = c(100, 100),
         geometry = sf::st_sfc(rect_km(0, 0, 10, 10), rect_km(10, 0, 20, 10), crs = crs)
       ),
       crosswalk = crosswalk
     )
-    attr(out, "over_cap") <- over_cap
+    attr(out, "proposal") <- proposal
+    attr(out, "log") <- c("merge (small): x + y", "B (100 km2) left alone: no neighbour")
+    attr(out, "over_limits") <- over_limits
     attr(out, "dropped_members") <- dropped
     out
   }
@@ -350,7 +557,8 @@ mock_partition_world <- function(env = parent.frame()) {
         tenures = NULL,
         crosswalk = cw,
         districts = NULL,
-        ecoprovinces = NULL
+        ecoprovinces = NULL,
+        provinces = NULL
       )
     },
     .partitionCrosswalk = function(...) cw,
@@ -366,11 +574,33 @@ test_that("studyAreaPartition rebuilds when a parameter changes", {
   suppressMessages(studyAreaPartition(w$dir))
   suppressMessages(studyAreaPartition(w$dir))
   expect_identical(w$counter$n, 1L)
-  suppressMessages(studyAreaPartition(w$dir, cap_km2 = 50000))
+  suppressMessages(studyAreaPartition(w$dir, max_km2 = 50000))
   expect_identical(w$counter$n, 2L)
-  suppressMessages(studyAreaPartition(w$dir, cap_km2 = 50000, jurisdictions = c("AB", "SK")))
+  suppressMessages(studyAreaPartition(w$dir, max_km2 = 50000, jurisdictions = c("AB", "SK")))
   expect_identical(w$counter$n, 3L)
-  suppressMessages(studyAreaPartition(w$dir, cap_km2 = 50000, jurisdictions = c("AB", "SK")))
+  suppressMessages(studyAreaPartition(w$dir, max_km2 = 50000, jurisdictions = c("AB", "SK")))
+  expect_identical(w$counter$n, 3L)
+})
+
+test_that("studyAreaPartition rebuilds when the content of the groups or pairs table changes", {
+  w <- mock_partition_world()
+  tab <- data.frame(unit_id = c("t1", "B_AB_1"), group = c("A", "B"), area_km2 = c(1, 2))
+  suppressMessages(studyAreaPartition(w$dir, groups = tab))
+  expect_identical(w$counter$n, 1L)
+  ## the same assignment, in another order, without the extra column and from a file: no rebuild
+  f <- withr::local_tempfile(fileext = ".csv")
+  utils::write.csv(tab[2:1, c("group", "unit_id")], f, row.names = FALSE)
+  suppressMessages(studyAreaPartition(w$dir, groups = f))
+  expect_identical(w$counter$n, 1L)
+  tab$group[2] <- "C"
+  suppressMessages(studyAreaPartition(w$dir, groups = tab))
+  expect_identical(w$counter$n, 2L)
+  pairs <- data.frame(ecoregion_a = "A", ecoregion_b = "B", note = "test")
+  suppressMessages(studyAreaPartition(w$dir, groups = tab, pairs = pairs))
+  expect_identical(w$counter$n, 3L)
+  ## a pair is unordered and its note does not count
+  flipped <- data.frame(ecoregion_a = "B", ecoregion_b = "A", note = "other")
+  suppressMessages(studyAreaPartition(w$dir, groups = tab, pairs = flipped))
   expect_identical(w$counter$n, 3L)
 })
 
@@ -393,8 +623,10 @@ test_that("studyAreaPartition writes the geopackage and its sidecar", {
   meta <- jsonlite::read_json(file.path(w$dir, "studyAreaPartition.json"))
   expect_setequal(names(meta$inputs), c("layer1.shp", "layer2.dbf"))
   expect_true(all(nchar(unlist(meta$inputs)) == 32L))
-  expect_identical(meta$params$cap_km2, "Inf")
+  expect_identical(meta$params$max_km2, "250000")
   expect_identical(meta$params$jurisdictions, "AB, BC, MB, NT, SK")
+  expect_identical(meta$params$groups, "none")
+  expect_identical(nchar(meta$params$pairs), 32L)
 })
 
 test_that("a cache hit restores the crosswalk and the attributes of the build", {
@@ -407,22 +639,24 @@ test_that("a cache hit restores the crosswalk and the attributes of the build", 
   expect_true(sf::st_crs(hit$tiles) == sf::st_crs(built$tiles))
   expect_equal(as.numeric(sf::st_area(hit$tiles)), as.numeric(sf::st_area(built$tiles)))
   expect_equal(hit$crosswalk, built$crosswalk, ignore_attr = TRUE)
-  expect_identical(attr(hit, "over_cap"), attr(built, "over_cap"))
+  expect_identical(attr(hit, "over_limits"), attr(built, "over_limits"))
+  expect_identical(attr(hit, "proposal"), attr(built, "proposal"))
+  expect_identical(attr(hit, "log"), attr(built, "log"))
   expect_equal(attr(hit, "dropped_members"), attr(built, "dropped_members"))
 })
 
-test_that("a cache hit restores an empty over_cap and no dropped members", {
+test_that("a cache hit restores an empty over_limits and no dropped members", {
   w <- mock_partition_world()
   testthat::local_mocked_bindings(
     build_studyarea_partition = counting_builder(
       w$counter,
-      over_cap = character(0),
+      over_limits = character(0),
       dropped = data.frame(fma_name = character(0), area_km2 = numeric(0), tile = character(0))
     )
   )
   suppressMessages(studyAreaPartition(w$dir))
   hit <- suppressMessages(studyAreaPartition(w$dir))
-  expect_identical(attr(hit, "over_cap"), character(0))
+  expect_identical(attr(hit, "over_limits"), character(0))
   expect_identical(nrow(attr(hit, "dropped_members")), 0L)
   expect_named(attr(hit, "dropped_members"), c("fma_name", "area_km2", "tile"))
 })
@@ -437,7 +671,7 @@ test_that("studyAreaPartition(cache = FALSE) always builds and writes nothing", 
 
 test_that("studyAreaPartition rejects a parameter the builder does not have", {
   w <- mock_partition_world()
-  expect_error(studyAreaPartition(w$dir, capp_km2 = 1), "capp_km2")
+  expect_error(studyAreaPartition(w$dir, maxx_km2 = 1), "maxx_km2")
 })
 
 ## ---- studyAreaPartition(): the inputs -------------------------------------------------------------
@@ -476,7 +710,7 @@ test_that("the partition inputs are the LandWeb area and partner tenures in the 
   inp <- .partitionInputs(tempdir(), 3400, c("AB", "SK"))
   expect_named(
     inp,
-    c("area", "eco", "tenures", "crosswalk", "districts", "ecoprovinces"),
+    c("area", "eco", "tenures", "crosswalk", "districts", "ecoprovinces", "provinces"),
     ignore.order = TRUE
   )
   expect_identical(inp$crosswalk$fma_name, "T1")
@@ -484,30 +718,7 @@ test_that("the partition inputs are the LandWeb area and partner tenures in the 
   ## only the AB half of the area is left
   expect_equal(area_km2(inp$area), 200, tolerance = 1e-3)
   expect_identical(inp$ecoprovinces$ECOPROVINC, "P1")
-})
-
-test_that("the builder reports its largest untenured unit and whether the grid cut ran", {
-  ## X is 30 x 10 km in 10 km ecodistricts, so its units are 100 km2
-  run <- function(max_unit_km2, grid_m = 5000) {
-    build_studyarea_partition(
-      area = sfc_km(rect_km(0, 0, 30, 10)),
-      eco = eco_layer("X", list(rect_km(0, 0, 30, 10))),
-      tenures = tenure_layer("TX", list(rect_km(0, 0, 5, 4))),
-      crosswalk = partition_crosswalk("TX", "X", "X"),
-      districts = district_grid(0, 0, 30, 10, 10),
-      ecoprovinces = province_layer("P0", list(rect_km(-100, -100, 200, 200))),
-      max_unit_km2 = max_unit_km2,
-      grid_m = grid_m
-    )
-  }
-  expect_message(
-    run(1e9),
-    "largest untenured unit before the grid cut: 100 km2 \\(X\\).*no grid cut"
-  )
-  expect_message(
-    run(50),
-    "largest untenured unit before the grid cut: 100 km2 \\(X\\).*cut on the 5000 m grid"
-  )
+  expect_identical(inp$provinces$Name, "AB")
 })
 
 ## ---- studyAreaPartition(): the cache key, atomic writes ----------------------------------------

@@ -2,7 +2,7 @@
 % Please edit documentation in R/studyAreaPartition.R
 \name{build_studyarea_partition}
 \alias{build_studyarea_partition}
-\title{Divide the LandWeb area into ecoregion study-area groups}
+\title{Divide the LandWeb area into regional study-area groups}
 \usage{
 build_studyarea_partition(
   area,
@@ -11,12 +11,19 @@ build_studyarea_partition(
   crosswalk,
   districts,
   ecoprovinces,
+  provinces,
+  groups = NULL,
+  pairs = .defaultGroupPairs(),
   eco_field = "REGION_NAM",
   ecoprovince_field = "ECOPROVINC",
+  province_field = "Name",
   exclude = c("Mixed Grassland", "Moist Mixed Grassland", "Fescue Grassland",
     "Cypress Upland", "Southwest Manotoba Uplands"),
-  cap_km2 = Inf,
-  min_km2 = 5000,
+  small_km2 = 30000,
+  max_km2 = 250000,
+  max_hull_ratio = 2.5,
+  hull_buffer_m = 20000,
+  sliver_km2 = 1,
   max_unit_km2 = 20000,
   grid_m = 50000
 )
@@ -31,104 +38,141 @@ build_studyarea_partition(
 \code{\link[=build_studyarea_crosswalk]{build_studyarea_crosswalk()}}.}
 
 \item{crosswalk}{the study-area crosswalk (\code{\link[=build_studyarea_crosswalk]{build_studyarea_crosswalk()}}); each \code{group} is one
-tenure set, assigned to its \code{eco_unit}.}
+tenure set.}
 
-\item{districts}{polygons whose lines cut the untenured land into units, e.g.
-\code{\link[=prepEcodistrictLayer]{prepEcodistrictLayer()}}. Land outside them is kept, uncut.}
+\item{districts}{polygons whose lines cut a piece being split, e.g. \code{\link[=prepEcodistrictLayer]{prepEcodistrictLayer()}}.
+Land outside them is kept, uncut.}
 
 \item{ecoprovinces}{ecoprovinces (\code{sf} or \code{SpatVector}), e.g. \code{\link[=prepEcoprovinceLayer]{prepEcoprovinceLayer()}}. The AAFC
 ecodistrict and ecoregion layers carry no ecoprovince code, so it is taken from here.}
+
+\item{provinces}{provinces and territories (\code{sf} or \code{SpatVector}), e.g. the \code{Province} layer of
+\code{\link[=nationalReportingLayers]{nationalReportingLayers()}}, whose borders cut the untenured land.}
+
+\item{groups}{\code{NULL} (use the proposal), or a \code{data.frame} or the path of a CSV file with columns
+\code{unit_id} and \code{group}, assigning every unit to a group (other columns are ignored). Every unit
+must be assigned exactly once; group names are letters and digits, starting with a letter.}
+
+\item{pairs}{ecoregions of different ecozones that may share a group: a \code{data.frame} or the path
+of a CSV file with columns \code{ecoregion_a} and \code{ecoregion_b} (and, e.g., \code{note}), in the
+spelling of \code{eco_field}. The default is the first pair the user allowed: Aspen Parkland with
+Boreal Transition.}
 
 \item{eco_field}{the column of \code{eco} holding the ecoregion name (default \code{"REGION_NAM"}).}
 
 \item{ecoprovince_field}{the column of \code{ecoprovinces} holding the ecoprovince code (default
 \code{"ECOPROVINC"}, the AAFC code such as \code{"6.1"}).}
 
+\item{province_field}{the column of \code{provinces} holding the province code (default \code{"Name"},
+two letters such as \code{"AB"}).}
+
 \item{exclude}{ecoregions whose untenured land is left out: the five grassland ecoregions, in the
 source layer's spelling ("Manotoba" sic). A name not found in \code{eco} is reported in a message.}
 
-\item{cap_km2}{the most land (km^2) an ecoregion may hold before it is split. It is a RAM-driven
-limit: a study-area group is ecological, and its size is limited only by the memory a
-simulation of it needs. The default \code{Inf} never splits an ecoregion; pass a finite limit to
-divide the larger ones.}
+\item{small_km2}{groups under this area (km^2) merge into a compatible neighbour where the
+limits allow.}
 
-\item{min_km2}{untenured parts smaller than this (km^2) are merged into a neighbour in the same
-ecoprovince, where there is one.}
+\item{max_km2}{the most land (km^2) a group may hold.}
 
-\item{max_unit_km2}{untenured units larger than this (km^2) are cut on the grid before splitting.}
+\item{max_hull_ratio}{the highest compactness ratio a group may have.}
+
+\item{hull_buffer_m}{the buffer of the convex hull in the compactness ratio, in CRS units
+(metres): the buffer of the simulated landscape around a group.}
+
+\item{sliver_km2}{pieces under this area (km^2) are slivers, which join the nearest unit.}
+
+\item{max_unit_km2}{when a piece is split, its ecodistrict cells larger than this (km^2) are cut
+on the grid first.}
 
 \item{grid_m}{the grid's cell size, in CRS units (metres).}
 }
 \value{
 A list:
 \itemize{
-\item \code{tiles}: \code{sf}, one row per study-area group, sorted by \code{group}, with columns \code{group} (name),
-\code{eco_unit} (the ecoregion it was built from), \code{ecoprovince} (that ecoregion's ecoprovince),
-\code{ecoregions} (every ecoregion with at least 0.01 km^2 of land in the tile, sorted and joined
-by \code{", "}), \code{tenured} (holds a tenure set?), \code{members} (the set's \code{name_short}s, sorted and
-joined by \code{", "}; \code{""} if none) and \code{area_km2};
-\item \code{crosswalk}: the input \code{crosswalk}, unchanged, so tenure membership is the same.
+\item \code{tiles}: \code{sf}, one row per group, sorted by \code{group}, with columns \code{group} (name), \code{eco_unit}
+(its dominant ecoregion), \code{ecoprovince} (that ecoregion's ecoprovince), \code{ecoregions} (every
+ecoregion with at least 0.01 km^2 of land in the tile, sorted and joined by \code{", "}),
+\code{tenured} (holds a tenure of the crosswalk?), \code{members} (the \code{name_short}s of its crosswalk
+tenures, sorted and joined by \code{", "}; \code{""} if none), \code{units} (the number of units),
+\code{hull_ratio} (compactness ratio), \code{provinces} (the provinces of its units, sorted and joined
+by \code{", "}; a tenure's is its jurisdiction) and \code{area_km2};
+\item \code{crosswalk}: the input \code{crosswalk}, unchanged.
 }
 
-Its attribute \code{"over_cap"} holds the names of tiles over \code{cap_km2} (\code{character(0)} if none),
-and \code{"dropped_members"} a \code{data.frame} of the tenures the crosswalk dropped, kept whole:
-\code{fma_name}, \code{area_km2} and the \code{tile} each went to (no rows if none).
+Attributes: \code{"proposal"}, a \code{data.frame} with one row per unit and columns \code{unit_id}, \code{group}
+(the proposed group), \code{unit_type} (\code{"tenure"}, \code{"piece"} or \code{"part"}, a part of a split piece),
+\code{ecoregion}, \code{ecozone}, \code{province} and \code{area_km2}, sorted by group; \code{"log"}, the splits,
+merges, small groups left alone and groups that break the rules; \code{"over_limits"}, the names of the tiles over \code{max_km2} or
+\code{max_hull_ratio} (\code{character(0)} if none); and \code{"dropped_members"}, a \code{data.frame} of the
+tenures the crosswalk dropped, kept whole: \code{fma_name}, \code{area_km2} and the \code{tile} each went to
+(no rows if none).
 }
 \description{
-Builds the study-area groups ("tiles") that together cover the whole LandWeb area. Each tile is
-land of one ecoregion inside \code{area}, plus the tenure set of a current group (the tenures that
-\code{\link[=build_studyarea_crosswalk]{build_studyarea_crosswalk()}} put in one \code{group}) assigned to that ecoregion. The untenured land of
-the \code{exclude} ecoregions is left out, but their tenures are kept. A current group's tenures stay
-together, whole, in one tile that keeps the group's name, even where they reach outside \code{area} or
-into another ecoregion. Tiles overlap only where tenures of different groups overlap; every other
-cell of the target is in exactly one tile.
+Builds the study-area groups ("tiles") that together cover the whole LandWeb area, from units:
+every tenure, whole, and the untenured land in pieces. The builder proposes a grouping of the
+units (below) and returns it as \code{attr(, "proposal")}; a \code{groups} table (unit to group) replaces
+the proposal, so that a tracked table, edited by hand, fixes the groups later runs use.
 }
 \details{
-No tenure is ever split, so each tenure's results come from one simulation. Every tenure with a
-member identity (as in \code{\link[=build_studyarea_crosswalk]{build_studyarea_crosswalk()}}) is kept whole, including those the crosswalk
-dropped (under its \code{min_area_km2}). A dropped tenure that overlaps a tenure set (by more than
-0.01 km^2) joins the set it overlaps most; any other is one uncuttable unit of the ecoregion
-holding most of its area. Tenure polygons with no member identity are untenured land and are
-listed in a message. Before returning, the builder checks that every tenure lies whole in its
-tile (to 0.01 km^2) and stops otherwise.
+\strong{Units.} Every tenure with a member identity (as in \code{\link[=build_studyarea_crosswalk]{build_studyarea_crosswalk()}}) is one unit
+and is never cut, including those the crosswalk dropped (under its \code{min_area_km2}). Its id is its
+crosswalk \code{name_short} (for a dropped tenure, its short name in \code{\link[=tenureShortNames]{tenureShortNames()}}, else its
+\code{fma_name}). A tenure counts as its dominant ecoregion: its crosswalk \code{eco_unit}, or for a dropped
+tenure the ecoregion holding most of its area. A dropped tenure that overlaps a tenure set by more
+than 0.01 km^2 joins the set it overlaps most. Tenure polygons with no member identity are
+untenured land and are listed in a message.
 
-Each ecoregion's untenured land is cut into units along the \code{districts} lines (and, for a unit over
-\code{max_unit_km2}, along a \code{grid_m} grid anchored at the CRS origin), and each tenure set is one unit.
-An ecoregion whose units total \code{cap_km2} or less (with at most one tenure set) is one part, however
-many separate pieces it has. A larger one is divided piece by piece, a piece being a set of units
-joined by shared borders (not just corners):
+The untenured land is the area less every tenure, less the untenured land of the \code{exclude}
+ecoregions. It is cut by ecoregion and by province (\code{provinces}) into pieces, each one connected
+(polygons meeting only at a corner are separate pieces). A piece's id is
+\verb{<ecoregion token>_<province>_<n>}, \code{n} numbering the ecoregion's pieces in that province by
+descending area, e.g. \code{AspenParkland_AB_1} (\code{NA} for land in no province, which a message
+reports). A piece under \code{sliver_km2} is a linework sliver, not a unit: it joins the unit nearest
+its centroid.
+
+\strong{Compactness.} A group's compactness ratio is the area of its convex hull buffered by
+\code{hull_buffer_m} over its land area, both planar in the CRS of \code{area}. (The buffered hull's area is
+the hull's area, plus its perimeter times the buffer, plus pi times the buffer squared.) Long,
+curved or scattered groups have a high ratio: their simulated landscape is mostly not their land.
+
+\strong{Proposal.}
 \enumerate{
-\item A piece over \code{cap_km2}, or holding a tenure set, is split on its own into
-\code{k = ceiling(area / cap_km2)} contiguous parts (at least one per tenure set in it) by region
-growing. Seeds: its tenure-set units, then the unit whose centroid is farthest from the seeds
-already chosen, until there are \code{k} (without a tenure set, the first seed is the unit farthest
-from the piece's centre). Growth: the smallest part that still has an unassigned neighbour
-takes the one whose centroid is nearest its own (area-weighted) centroid, until the piece is
-used up. Pieces with tenure sets are done first.
-\item The other pieces, \code{cap_km2} or less and untenured (islands included), are packed largest first:
-each goes whole to the nearest part of the ecoregion (by unit centroids) that it fits beside
-within \code{cap_km2}, or else starts a new part.
+\item Each tenure set (the tenures of one crosswalk \code{group}) starts as one group; every other unit
+starts alone.
+\item Split: a starting group over \code{max_km2} or \code{max_hull_ratio} is split into the fewest parts that
+each meet both limits, trying \code{max(2, ceiling(area / max_km2))} parts and up, while parts can
+still be large enough to meet the ratio. An untenured piece is cut along ecodistrict lines
+(\code{districts}, and a \code{grid_m} grid anchored at the CRS origin inside units over
+\code{max_unit_km2}) and grown into contiguous parts from seeds spread farthest apart, the smallest
+part taking the neighbouring cell nearest its centroid. The parts are units
+\verb{<piece id>_<j>}, \code{j} by descending area. A tenure set is split the same way into groups of
+whole tenures. When no number of parts works, the group stays whole (one over \code{max_km2} is
+still split, into the fewest parts by area).
+\item Merge, repeatedly: the smallest group under \code{small_km2} that can merge joins the compatible
+adjacent group that gives the lowest compactness ratio, if the merged group is within
+\code{max_km2} and \code{max_hull_ratio}. When no such group can, the two compatible adjacent groups
+whose merged group is more compact than either, within \code{max_km2}, merge (the lowest merged
+ratio first); this joins thin parallel strips. It stops when no merge qualifies. Groups are
+adjacent when units of each share a border (not just a corner). Groups are compatible when
+every two of their ecoregions are in one ecozone (the integer part of the ecoprovince code,
+"4.2" -> 4) or are a pair in \code{pairs}.
+\item Names: a group holding exactly one tenure set, whole, and no other tenure keeps the set's
+name. Any other group is named by its dominant (largest) ecoregion's token, plus its province
+(the one holding most of its land) when that token names more than one group, plus \code{N}/\code{S}
+or \code{E}/\code{W} (the axis its centroids differ most along) when two groups would still share the
+name, or a number (by descending area) when more would. Duplicate names are an error.
 }
 
-So no untenured part is over \code{cap_km2} before merging, unless region growing boxes a part in.
+Every split and merge, and every group left under \code{small_km2} with the reason, is in
+\code{attr(, "log")}. Groups that break the rules (not contiguous, incompatible ecoregions, over a
+limit) are listed in the log, and in a message for the proposal or a warning for a \code{groups}
+table; the groups over a limit are also in \code{attr(, "over_limits")}.
 
-Groups are meant to be ecologically coherent: species parameters are the same throughout a group
-in the simulation, and traits may differ among ecoprovinces. So each ecoregion is given one
-ecoprovince, the one covering most of its land in \code{area}, and merges stay within an ecoprovince.
-An untenured part under \code{min_km2} is merged, smallest first, into the neighbouring part whose
-ecoregion is in the same ecoprovince and which shares the most border with it (measured as the
-overlap of a 1 km buffer). If no neighbour is in its ecoprovince, it stays a group of its own,
-however small. A tenure-set part is never merged away: it keeps its name and may only absorb
-small parts. Each merge, and each small part left alone, is reported in a message. Tiles still
-over \code{cap_km2} after that (a tenure set larger than the cap, a merge, a boxed-in part) are listed
-in a warning and returned in \code{attr(, "over_cap")}.
-
-Names: a tenure-set part keeps its current group name; the ecoregion's other parts are its name
-token (the name without spaces or punctuation, as for crosswalk groups) numbered from 2. In an
-ecoregion with no tenure set, one part is the bare token and several are numbered from 1.
-Duplicate names are an error.
-
-Areas (\code{cap_km2}, \code{min_km2}, \code{max_unit_km2}, \code{area_km2}) are ellipsoidal (\code{\link[terra:expanse]{terra::expanse()}}). All
-overlays use terra; geometries are repaired with terra (\code{\link[spatialutils:repair_geoms]{spatialutils::repair_geoms()}}), never
-\code{sf::st_make_valid()}, which drops tenures whose rings are stored the wrong way round.
+Each ecoregion's ecoprovince is the one covering most of its land in \code{area} (the AAFC ecoregion
+and ecodistrict layers carry no ecoprovince code). Areas (\code{small_km2}, \code{max_km2}, \code{sliver_km2},
+\code{max_unit_km2}, \code{area_km2}) are ellipsoidal (\code{\link[terra:expanse]{terra::expanse()}}). All overlays use terra;
+geometries are repaired with terra (\code{\link[spatialutils:repair_geoms]{spatialutils::repair_geoms()}}), never \code{sf::st_make_valid()},
+which drops tenures whose rings are stored the wrong way round. Tiles overlap only where tenures
+overlap. Before returning, the builder checks that every tenure lies whole in its tile (to
+0.01 km^2) and stops otherwise.
 }

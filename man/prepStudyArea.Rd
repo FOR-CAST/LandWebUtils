@@ -42,11 +42,12 @@ or \code{crosswalk}) and the tenures the crosswalk dropped that joined the group
 \description{
 Resolves a study-area \code{name} to an \code{sf} boundary. The primary case is a \strong{tile of the
 partition} of the LandWeb area (\code{\link[=studyAreaPartition]{studyAreaPartition()}}): the group's whole land, its tenures
-and the untenured land of its ecoregion. Alberta FMU names and the \code{"random"} test area are
+and its untenured land. Alberta FMU names and the \code{"random"} test area are
 handled specially. A name that is not a tile but is an \strong{ecoregion study-area group} of the
 crosswalk (see \code{\link[=build_studyarea_crosswalk]{build_studyarea_crosswalk()}}) resolves to the union of its member FMA/TSA/FML
 polygons, looked up in \code{crosswalk}, and legacy single-FMA registry names (\link{LandWebStudyAreas})
 still resolve for back-compatibility, except that a crosswalk group whose tenures all lie outside
 the partition's jurisdictions (the Ontario groups) is an error. \code{\link[=prepStudyAreaTenures]{prepStudyAreaTenures()}} is the
-union of a tile's tenures.
+union of a crosswalk group's tenures, which is a tile's tenured land when the tile kept that
+group's name.
 }
