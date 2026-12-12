@@ -30,8 +30,8 @@ content.}
 }
 \value{
 As \code{\link[=build_studyarea_partition]{build_studyarea_partition()}}: a list with \code{tiles} (\code{sf}) and \code{crosswalk} (the crosswalk
-of the tenures in \code{jurisdictions}), and attributes \code{proposal}, \code{log}, \code{over_limits} and
-\code{dropped_members}.
+of the tenures in \code{jurisdictions} that the tiles were built from), and attributes \code{proposal},
+\code{log}, \code{over_limits} and \code{dropped_members}.
 }
 \description{
 Assembles the inputs of \code{\link[=build_studyarea_partition]{build_studyarea_partition()}} from the packaged prep helpers, builds the
@@ -39,11 +39,14 @@ partition and keeps it under \code{destinationPath} as \code{studyAreaPartition.
 sidecar \code{studyAreaPartition.json}. The sidecar holds the md5 of every input file (the LTHFC maps,
 the tenure layer, the ecoregion, ecoprovince and ecodistrict layers and the province layer), every
 parameter (the \code{groups} and \code{pairs} tables by the md5 of their content), the target CRS, the
-version of this package (a fix to the builder changes the tiles), and the builder's attributes
-\code{proposal}, \code{log}, \code{over_limits} and \code{dropped_members}. A later call returns the cached
-partition when all of these are the same, and rebuilds it when any differs or the cache cannot be
-read. Both files are written under temporary names and renamed into place. Calls that start at the
-same time on a cold cache each build; build once before running branches in parallel.
+version of this package (a fix to the builder changes the tiles), the crosswalk the tiles were
+built from, and the builder's attributes \code{proposal}, \code{log}, \code{over_limits} and \code{dropped_members}.
+A later call returns the cached partition, with that crosswalk, when the input files, parameters,
+CRS and version are the same, and rebuilds it when any differs or the cache cannot be read. Each
+build makes the crosswalk afresh from the tenure and ecoregion layers rather than reading
+\code{studyAreaCrosswalk.rds}, which is checked only for its columns. Both files are written under
+temporary names and renamed into place. Calls that start at the same time on a cold cache each
+build; build once before running branches in parallel.
 }
 \details{
 The inputs are:

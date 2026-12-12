@@ -720,7 +720,7 @@ counting_builder <- function(counter, over_limits = "B", dropped = NULL, crs = p
 }
 
 ## Mock everything `studyAreaPartition()` reads or builds, and return the call counter and the
-## input files the cache key covers.
+## input files the cache key covers. A cache hit must not read the standalone crosswalk.
 mock_partition_world <- function(env = parent.frame()) {
   dir <- withr::local_tempdir(.local_envir = env)
   files <- file.path(dir, c("layer1.shp", "layer2.dbf"))
@@ -741,7 +741,7 @@ mock_partition_world <- function(env = parent.frame()) {
         provinces = NULL
       )
     },
-    .partitionCrosswalk = function(...) cw,
+    studyAreaCrosswalk = function(...) stop("a cache hit must not read the standalone crosswalk"),
     .partitionInputFiles = function(destinationPath) files,
     build_studyarea_partition = counting_builder(counter),
     .env = env
@@ -825,6 +825,43 @@ test_that("a cache hit restores the crosswalk and the attributes of the build", 
   expect_equal(attr(hit, "dropped_members"), attr(built, "dropped_members"))
 })
 
+test_that("a cache hit returns the crosswalk stored with the tiles, a rebuild a fresh one", {
+  w <- mock_partition_world()
+  ## the crosswalk is built from the input files: here its `name_short` is the first file's text
+  testthat::local_mocked_bindings(.partitionInputs = function(...) {
+    cw <- partition_crosswalk("t1", "A", "A")
+    cw$name_short <- readLines(w$files[[1]])
+    list(
+      area = NULL,
+      eco = NULL,
+      tenures = NULL,
+      crosswalk = cw,
+      districts = NULL,
+      ecoprovinces = NULL,
+      provinces = NULL
+    )
+  })
+  built <- suppressMessages(studyAreaPartition(w$dir))
+  expect_identical(built$crosswalk$name_short, "one")
+  ## the standalone crosswalk, rebuilt since by another caller, is another crosswalk
+  testthat::local_mocked_bindings(studyAreaCrosswalk = function(...) {
+    cw <- partition_crosswalk("t1", "A", "A")
+    cw$name_short <- "rebuilt since"
+    cw
+  })
+  hit <- suppressMessages(studyAreaPartition(w$dir))
+  expect_identical(w$counter$n, 1L)
+  expect_equal(hit$crosswalk, built$crosswalk, ignore_attr = TRUE)
+  ## an input file changes: the key changes, and the rebuild uses the crosswalk built from it
+  writeLines("one, edited", w$files[[1]])
+  rebuilt <- suppressMessages(studyAreaPartition(w$dir))
+  expect_identical(w$counter$n, 2L)
+  expect_identical(rebuilt$crosswalk$name_short, "one, edited")
+  hit <- suppressMessages(studyAreaPartition(w$dir))
+  expect_identical(w$counter$n, 2L)
+  expect_identical(hit$crosswalk$name_short, "one, edited")
+})
+
 test_that("a cache hit restores an empty over_limits and no dropped members", {
   w <- mock_partition_world()
   testthat::local_mocked_bindings(
@@ -881,13 +918,17 @@ test_that("the partition inputs are the LandWeb area and partner tenures in the 
     prepEcoregionLayer = function(...) eco_layer("E", list(rect_km(0, 0, 40, 10))),
     prepEcoprovinceLayer = function(...) province_layer("P1", list(rect_km(0, 0, 40, 10))),
     prepEcodistrictLayer = function(...) district_grid(0, 0, 40, 10, 10),
-    studyAreaCrosswalk = function(...) {
+    studyAreaCrosswalk = function(..., cache = TRUE) {
+      cached <<- cache
       cw <- partition_crosswalk(c("T1", "T2"), c("E", "E"), c("E", "E"))
       cw$province <- c("AB", "ON")
       cw
     }
   )
+  cached <- NA
   inp <- .partitionInputs(tempdir(), 3400, c("AB", "SK"))
+  ## the crosswalk is built afresh, not read from its own cache, which checks only its columns
+  expect_false(cached)
   expect_named(
     inp,
     c("area", "eco", "tenures", "crosswalk", "districts", "ecoprovinces", "provinces"),

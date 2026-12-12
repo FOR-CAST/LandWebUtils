@@ -1668,11 +1668,14 @@ build_studyarea_partition <- function(
 #' sidecar `studyAreaPartition.json`. The sidecar holds the md5 of every input file (the LTHFC maps,
 #' the tenure layer, the ecoregion, ecoprovince and ecodistrict layers and the province layer), every
 #' parameter (the `groups` and `pairs` tables by the md5 of their content), the target CRS, the
-#' version of this package (a fix to the builder changes the tiles), and the builder's attributes
-#' `proposal`, `log`, `over_limits` and `dropped_members`. A later call returns the cached
-#' partition when all of these are the same, and rebuilds it when any differs or the cache cannot be
-#' read. Both files are written under temporary names and renamed into place. Calls that start at the
-#' same time on a cold cache each build; build once before running branches in parallel.
+#' version of this package (a fix to the builder changes the tiles), the crosswalk the tiles were
+#' built from, and the builder's attributes `proposal`, `log`, `over_limits` and `dropped_members`.
+#' A later call returns the cached partition, with that crosswalk, when the input files, parameters,
+#' CRS and version are the same, and rebuilds it when any differs or the cache cannot be read. Each
+#' build makes the crosswalk afresh from the tenure and ecoregion layers rather than reading
+#' `studyAreaCrosswalk.rds`, which is checked only for its columns. Both files are written under
+#' temporary names and renamed into place. Calls that start at the same time on a cold cache each
+#' build; build once before running branches in parallel.
 #'
 #' The inputs are:
 #'
@@ -1700,8 +1703,8 @@ build_studyarea_partition <- function(
 #' @param cache read and write the cache? `FALSE` always builds and writes nothing.
 #'
 #' @return As [build_studyarea_partition()]: a list with `tiles` (`sf`) and `crosswalk` (the crosswalk
-#'   of the tenures in `jurisdictions`), and attributes `proposal`, `log`, `over_limits` and
-#'   `dropped_members`.
+#'   of the tenures in `jurisdictions` that the tiles were built from), and attributes `proposal`,
+#'   `log`, `over_limits` and `dropped_members`.
 #'
 #' @export
 studyAreaPartition <- function(
@@ -1727,8 +1730,7 @@ studyAreaPartition <- function(
     ## is a cache that does not match
     meta <- tryCatch(jsonlite::read_json(sidecar, simplifyVector = TRUE), error = function(e) NULL)
     if (!is.null(meta) && length(key$inputs) && .sameKey(meta, key)) {
-      crosswalk <- .partitionCrosswalk(destinationPath, targetCRS, params$jurisdictions)
-      hit <- tryCatch(.readPartition(gpkg, meta, crosswalk), error = function(e) NULL)
+      hit <- tryCatch(.readPartition(gpkg, meta), error = function(e) NULL)
       if (!is.null(hit)) {
         return(hit)
       }
@@ -1866,8 +1868,9 @@ studyAreaPartition <- function(
       params = as.list(key$params),
       over_limits = as.character(attr(out, "over_limits")),
       log = as.character(attr(out, "log")),
-      proposal = as.list(attr(out, "proposal")),
-      dropped_members = as.list(attr(out, "dropped_members"))
+      crosswalk = .frameForJson(out$crosswalk),
+      proposal = .frameForJson(attr(out, "proposal")),
+      dropped_members = .frameForJson(attr(out, "dropped_members"))
     ),
     tmpSidecar,
     auto_unbox = TRUE,
@@ -1879,42 +1882,68 @@ studyAreaPartition <- function(
   invisible(sidecar)
 }
 
-## The cached partition: its tiles from the geopackage, the attributes from the sidecar `meta`.
-.readPartition <- function(gpkg, meta, crosswalk) {
+## The cached partition: its tiles from the geopackage; the crosswalk it was built from and the
+## attributes from the sidecar `meta`.
+.readPartition <- function(gpkg, meta) {
   tiles <- sf::st_read(gpkg, layer = "tiles", quiet = TRUE)
   geom <- attr(tiles, "sf_column")
   if (geom != "geometry") {
     names(tiles)[names(tiles) == geom] <- "geometry"
     sf::st_geometry(tiles) <- "geometry"
   }
-  out <- list(tiles = tiles, crosswalk = crosswalk)
-  dropped <- meta$dropped_members
-  prop <- meta$proposal
+  out <- list(tiles = tiles, crosswalk = .frameFromJson(meta$crosswalk))
   chr <- function(x) as.character(unlist(x))
-  attr(out, "proposal") <- data.frame(
-    unit_id = chr(prop$unit_id),
-    group = chr(prop$group),
-    unit_type = chr(prop$unit_type),
-    ecoregion = chr(prop$ecoregion),
-    ecozone = chr(prop$ecozone),
-    province = chr(prop$province),
-    area_km2 = as.numeric(unlist(prop$area_km2)),
-    stringsAsFactors = FALSE
-  )
+  attr(out, "proposal") <- .frameFromJson(meta$proposal)
   attr(out, "log") <- chr(meta$log)
   attr(out, "over_limits") <- chr(meta$over_limits)
-  attr(out, "dropped_members") <- data.frame(
-    fma_name = as.character(unlist(dropped$fma_name)),
-    area_km2 = as.numeric(unlist(dropped$area_km2)),
-    tile = as.character(unlist(dropped$tile)),
-    stringsAsFactors = FALSE
-  )
+  attr(out, "dropped_members") <- .frameFromJson(meta$dropped_members)
   out
 }
 
-## The crosswalk rows of the tenures in `jurisdictions`.
+## A data.frame for the sidecar: its columns, each column's class and the number of rows, so that it
+## reads back with its classes (`.frameFromJson()`), a column of NAs included.
+.frameForJson <- function(x) {
+  list(
+    rows = nrow(x),
+    class = as.list(vapply(x, function(v) class(v)[[1L]], character(1))),
+    columns = as.list(x)
+  )
+}
+
+## The data.frame `.frameForJson()` wrote, from the sidecar as `jsonlite::read_json(simplifyVector =
+## TRUE)` reads it. Stops when it is missing or damaged, so the cache is rebuilt.
+.frameFromJson <- function(j) {
+  cls <- unlist(j$class)
+  n <- j$rows
+  if (!length(cls) || !is.numeric(n) || length(n) != 1L) {
+    stop("a table is missing from the partition's sidecar.", call. = FALSE)
+  }
+  cols <- lapply(names(cls), function(nm) {
+    v <- unlist(j$columns[[nm]])
+    ## one NA is written as `null`, which reads back as nothing
+    if (is.null(v)) {
+      v <- rep(NA, n)
+    }
+    if (length(v) != n) {
+      stop("column '", nm, "' of a sidecar table has the wrong length.", call. = FALSE)
+    }
+    switch(
+      cls[[nm]],
+      numeric = as.numeric(v),
+      integer = as.integer(v),
+      logical = as.logical(v),
+      as.character(v)
+    )
+  })
+  names(cols) <- names(cls)
+  as.data.frame(cols, stringsAsFactors = FALSE, optional = TRUE)
+}
+
+## The crosswalk rows of the tenures in `jurisdictions`, built afresh from the tenure and ecoregion
+## layers: the crosswalk's own cache (`studyAreaCrosswalk.rds`) checks only its columns, so it can be
+## older than the input files the partition is keyed on.
 .partitionCrosswalk <- function(destinationPath, targetCRS, jurisdictions) {
-  cw <- studyAreaCrosswalk(destinationPath, targetCRS)
+  cw <- studyAreaCrosswalk(destinationPath, targetCRS, cache = FALSE)
   cw <- cw[cw$province %in% jurisdictions, , drop = FALSE]
   rownames(cw) <- NULL
   cw

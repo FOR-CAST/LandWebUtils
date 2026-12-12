@@ -106,7 +106,6 @@ local_partition_inputs <- function(inputs, env = parent.frame()) {
       layers
     },
     .partitionInputFiles = function(destinationPath) file,
-    .partitionCrosswalk = function(...) layers$crosswalk,
     .env = env
   )
   list(dir = dir, counter = counter)
