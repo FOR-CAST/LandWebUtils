@@ -82,7 +82,8 @@
 #' overlap. Before returning, the builder checks that every tenure lies whole in its tile (to
 #' 0.01 km^2) and stops otherwise.
 #'
-#' @param area the LandWeb area (`sf`, `sfc` or `SpatVector`); its CRS is used throughout.
+#' @param area the LandWeb area (`sf`, `sfc` or `SpatVector`); its CRS is used throughout, and must
+#'   be projected, in metres (a longitude/latitude CRS is an error).
 #' @param eco ecoregions (`sf` or `SpatVector`), e.g. [prepEcoregionLayer()]; dissolved by
 #'   `eco_field`.
 #' @param tenures the tenure (FMA) layer, e.g. [prepFMAs()]; members are identified as in
@@ -173,6 +174,7 @@ build_studyarea_partition <- function(
   max_unit_km2 = 20000,
   grid_m = 50000
 ) {
+  .stopIfLonLat(area, "`area`")
   .checkPartitionArgs(eco, crosswalk, eco_field)
   .checkLayerField(ecoprovinces, ecoprovince_field, "ecoprovince_field", "ecoprovinces")
   .checkLayerField(provinces, province_field, "province_field", "provinces")
@@ -288,6 +290,23 @@ build_studyarea_partition <- function(
       eco_field,
       "`: ",
       paste(sQuote(unknown), collapse = ", "),
+      call. = FALSE
+    )
+  }
+  invisible(TRUE)
+}
+
+## Stop on a longitude/latitude CRS (of `x`: a CRS, or a layer with one): the buffers, the grid and
+## the compactness ratio are in CRS units, taken as metres.
+.stopIfLonLat <- function(x, what) {
+  if (inherits(x, "SpatVector")) {
+    x <- terra::crs(x)
+  }
+  if (isTRUE(sf::st_is_longlat(sf::st_crs(x)))) {
+    stop(
+      what,
+      " is in longitude/latitude: the partition's buffers, grid and compactness ratio are in ",
+      "metres. Use a projected CRS such as `LandWebCRS`.",
       call. = FALSE
     )
   }
@@ -1714,6 +1733,7 @@ studyAreaPartition <- function(
   ...,
   cache = TRUE
 ) {
+  .stopIfLonLat(targetCRS, "`targetCRS`")
   params <- .partitionParams(jurisdictions, ...)
   gpkg <- file.path(destinationPath, "studyAreaPartition.gpkg")
   sidecar <- file.path(destinationPath, "studyAreaPartition.json")

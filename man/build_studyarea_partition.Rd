@@ -30,7 +30,8 @@ build_studyarea_partition(
 )
 }
 \arguments{
-\item{area}{the LandWeb area (\code{sf}, \code{sfc} or \code{SpatVector}); its CRS is used throughout.}
+\item{area}{the LandWeb area (\code{sf}, \code{sfc} or \code{SpatVector}); its CRS is used throughout, and must
+be projected, in metres (a longitude/latitude CRS is an error).}
 
 \item{eco}{ecoregions (\code{sf} or \code{SpatVector}), e.g. \code{\link[=prepEcoregionLayer]{prepEcoregionLayer()}}; dissolved by
 \code{eco_field}.}

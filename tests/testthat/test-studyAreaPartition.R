@@ -101,6 +101,13 @@ test_that("units meeting only at a corner are not neighbours", {
   expect_equal(.unitAdjacency(u), list(3L, 3L, c(1L, 2L)))
 })
 
+test_that("an area in longitude/latitude is an error", {
+  ## buffers, the grid and the compactness ratio are in CRS units, taken as metres
+  inputs <- row_inputs()
+  inputs$area <- sf::st_transform(inputs$area, 4326)
+  expect_error(run_partition(inputs), "`area` is in longitude/latitude")
+})
+
 test_that("a crosswalk eco_unit missing from eco is an error", {
   inputs <- list(
     area = sfc_km(rect_km(0, 0, 10, 10)),
@@ -883,6 +890,13 @@ test_that("studyAreaPartition(cache = FALSE) always builds and writes nothing", 
   suppressMessages(studyAreaPartition(w$dir, cache = FALSE))
   suppressMessages(studyAreaPartition(w$dir, cache = FALSE))
   expect_identical(w$counter$n, 2L)
+  expect_false(file.exists(file.path(w$dir, "studyAreaPartition.gpkg")))
+})
+
+test_that("studyAreaPartition stops on a longitude/latitude targetCRS before building", {
+  w <- mock_partition_world()
+  expect_error(studyAreaPartition(w$dir, 4326), "`targetCRS` is in longitude/latitude")
+  expect_identical(w$counter$n, 0L)
   expect_false(file.exists(file.path(w$dir, "studyAreaPartition.gpkg")))
 })
 
