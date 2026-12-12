@@ -76,6 +76,8 @@ test_that("a reversed-ring tenure keeps its full area", {
   expect_equal(prop$area_km2[prop$unit_id == "TR"], 196, tolerance = 5e-3)
   expect_length(tile_at(p, 11, 1), 1L)
   expect_identical(tile_at(p, 11, 1), tile_at(p, 29, 9))
+  ## the hole, untenured land of E1 enclosed by TR, is in exactly one tile
+  expect_length(tile_at(p, 13, 5), 1L)
 })
 
 test_that("a disjoint ecoregion's pieces are all assigned, and an isolated small one is reported", {
@@ -678,6 +680,40 @@ test_that("a groups table row of a small piece that moved is an error, though it
     run(1.4, groups = tab),
     "BigLakePlain_AB_2 \\(its point lies .* km outside it\\); BigLakePlain_AB_3 \\(its point"
   )
+})
+
+test_that("a groups table group of units that do not touch is warned as not contiguous", {
+  ## Z's two pieces (100 km2 each) lie either side of Y, all three in ecozone 9
+  geoms <- list(
+    rect_km(0, 0, 10, 10),
+    rect_km(10, 0, 20, 10),
+    rect_km(20, 0, 30, 10),
+    rect_km(0, 50, 10, 60)
+  )
+  inputs <- list(
+    area = sfc_km(geoms),
+    eco = eco_layer(c("Z", "Y", "Z", "Q"), geoms),
+    tenures = tenure_layer("TQ", list(rect_km(0, 50, 5, 60))),
+    crosswalk = partition_crosswalk("TQ", "Q", "Q"),
+    districts = district_grid(0, 0, 30, 60, 5),
+    ecoprovinces = province_layer(c("9.2", "9.2", "9.2", "6.1"), geoms)
+  )
+  prop <- attr(run_partition(inputs, small_km2 = 0, max_km2 = 1000)$out, "proposal")
+  tab <- prop[, c("unit_id", "group")]
+  tab$group[tab$unit_id %in% c("Z_AB_1", "Z_AB_2")] <- "Z"
+  tab$group[tab$unit_id == "Y_AB_1"] <- "Y"
+  expect_warning(
+    run_partition(inputs, groups = tab, small_km2 = 0, max_km2 = 1000, min_km2 = 50),
+    "break the rules: Z: not contiguous \\(2 pieces\\)$"
+  )
+  ## pieces under min_km2 are fragments, which may lie apart
+  expect_no_warning(run_partition(
+    inputs,
+    groups = tab,
+    small_km2 = 0,
+    max_km2 = 1000,
+    min_km2 = 150
+  ))
 })
 
 test_that("a groups table with unknown, missing or repeated units is an error", {
