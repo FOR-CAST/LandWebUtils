@@ -1711,14 +1711,17 @@ build_studyarea_partition <- function(
 #'   and [prepEcoprovinceLayer()], field `ECOPROVINC`), and the provinces and territories of
 #'   `jurisdictions` (the `Province` layer, field `Name`), whose borders cut the untenured land.
 #'
+#' `targetCRS` must be a projected CRS in metres: a longitude/latitude CRS is an error, raised
+#' before anything is read.
+#'
 #' @inheritParams prepFMAs
 #' @param jurisdictions the two-letter codes of the provinces and territories that get tiles, as in
 #'   the `Province` layer of [nationalReportingLayers()]. Default `c("AB", "BC", "SK", "MB", "NT")`.
 #' @param ... parameters of [build_studyarea_partition()]: `groups`, `pairs`, `eco_field`,
-#'   `ecoprovince_field`, `province_field`, `exclude`, `small_km2`, `max_km2`, `max_hull_ratio`,
-#'   `hull_buffer_m`, `sliver_km2`, `max_unit_km2` and `grid_m`. A value that differs from the
-#'   cached partition's rebuilds it; `groups` and `pairs` (a table or a CSV path) count by their
-#'   content.
+#'   `ecoprovince_field`, `province_field`, `exclude`, the limits `small_km2`, `min_km2`, `max_km2`
+#'   and `max_hull_ratio`, `hull_buffer_m`, `sliver_km2`, `max_unit_km2` and `grid_m`. A value that
+#'   differs from the cached partition's rebuilds it; `groups` and `pairs` (a table or a CSV path)
+#'   count by their content.
 #' @param cache read and write the cache? `FALSE` always builds and writes nothing.
 #'
 #' @return As [build_studyarea_partition()]: a list with `tiles` (`sf`) and `crosswalk` (the crosswalk

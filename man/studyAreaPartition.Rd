@@ -21,10 +21,10 @@ studyAreaPartition(
 the \code{Province} layer of \code{\link[=nationalReportingLayers]{nationalReportingLayers()}}. Default \code{c("AB", "BC", "SK", "MB", "NT")}.}
 
 \item{...}{parameters of \code{\link[=build_studyarea_partition]{build_studyarea_partition()}}: \code{groups}, \code{pairs}, \code{eco_field},
-\code{ecoprovince_field}, \code{province_field}, \code{exclude}, \code{small_km2}, \code{max_km2}, \code{max_hull_ratio},
-\code{hull_buffer_m}, \code{sliver_km2}, \code{max_unit_km2} and \code{grid_m}. A value that differs from the
-cached partition's rebuilds it; \code{groups} and \code{pairs} (a table or a CSV path) count by their
-content.}
+\code{ecoprovince_field}, \code{province_field}, \code{exclude}, the limits \code{small_km2}, \code{min_km2}, \code{max_km2}
+and \code{max_hull_ratio}, \code{hull_buffer_m}, \code{sliver_km2}, \code{max_unit_km2} and \code{grid_m}. A value that
+differs from the cached partition's rebuilds it; \code{groups} and \code{pairs} (a table or a CSV path)
+count by their content.}
 
 \item{cache}{read and write the cache? \code{FALSE} always builds and writes nothing.}
 }
@@ -64,4 +64,7 @@ for now, including a few that are not;
 and \code{\link[=prepEcoprovinceLayer]{prepEcoprovinceLayer()}}, field \code{ECOPROVINC}), and the provinces and territories of
 \code{jurisdictions} (the \code{Province} layer, field \code{Name}), whose borders cut the untenured land.
 }
+
+\code{targetCRS} must be a projected CRS in metres: a longitude/latitude CRS is an error, raised
+before anything is read.
 }
