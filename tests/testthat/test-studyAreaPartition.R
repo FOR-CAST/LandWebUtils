@@ -192,12 +192,25 @@ test_that("unit ids are readable, numbered by descending area, and the result is
   prop <- attr(p1$out, "proposal")
   expect_named(
     prop,
-    c("unit_id", "group", "unit_type", "ecoregion", "ecozone", "province", "area_km2")
+    c(
+      "unit_id",
+      "group",
+      "unit_type",
+      "ecoregion",
+      "ecozone",
+      "province",
+      "area_km2",
+      "point_x",
+      "point_y"
+    )
   )
   prop <- prop[order(-prop$area_km2), ]
   expect_identical(prop$unit_id, c("BigLakePlain_AB_1", "BigLakePlain_AB_2", "T"))
   expect_identical(prop$unit_type, c("piece", "piece", "tenure"))
   expect_identical(prop$ecozone, c("9", "9", "9"))
+  ## each unit's point lies inside it: west of T, east of T, in T
+  x <- (prop$point_x - part_origin[1]) / 1000
+  expect_true(x[1] > 0 && x[1] < 12 && x[2] > 20 && x[2] < 30 && x[3] > 12 && x[3] < 20)
   expect_identical(attr(p1$out, "proposal"), attr(p2$out, "proposal"))
   expect_identical(sf::st_drop_geometry(p1$out$tiles), sf::st_drop_geometry(p2$out$tiles))
 })
@@ -640,6 +653,31 @@ test_that("a groups table whose units changed under it is an error", {
   expect_error(run(34, groups = tab), "BigLakePlain_AB_1.*BigLakePlain_AB_2")
   ## a table with ids and groups only is not checked
   expect_no_error(run(34, groups = tab[, c("unit_id", "group")]))
+})
+
+test_that("a groups table row of a small piece that moved is an error, though its area matches", {
+  ## Big Lake Plain is a block and two islands of 1.6 and 1.5 km2, BigLakePlain_AB_2 and _AB_3 by
+  ## area. When the first shrinks to 1.4 km2 they swap ids. Each row's area is still within 1 km2
+  ## of its unit's, but its point now lies in the other island.
+  run <- function(w, ...) {
+    inputs <- list(
+      area = sfc_km(rect_km(0, 0, 20, 10), rect_km(30, 0, 30 + w, 1), rect_km(40, 0, 41.5, 1)),
+      eco = eco_layer("Big Lake Plain", list(rect_km(0, 0, 50, 10))),
+      tenures = tenure_layer("T", list(rect_km(0, 0, 5, 10))),
+      crosswalk = partition_crosswalk("T", "BigLakePlain", "Big Lake Plain"),
+      districts = district_grid(0, 0, 50, 10, 5)
+    )
+    run_partition(inputs, small_km2 = 0, max_km2 = 1000, max_hull_ratio = 100, ...)
+  }
+  tab <- attr(run(1.6)$out, "proposal")
+  islands <- match(c("BigLakePlain_AB_2", "BigLakePlain_AB_3"), tab$unit_id)
+  expect_equal(tab$area_km2[islands], c(1.6, 1.5), tolerance = 5e-3)
+  tab$group <- paste0("G", seq_len(nrow(tab)))
+  expect_no_error(run(1.6, groups = tab))
+  expect_error(
+    run(1.4, groups = tab),
+    "BigLakePlain_AB_2 \\(its point lies .* km outside it\\); BigLakePlain_AB_3 \\(its point"
+  )
 })
 
 test_that("a groups table with unknown, missing or repeated units is an error", {

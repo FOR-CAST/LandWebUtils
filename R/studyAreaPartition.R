@@ -100,9 +100,12 @@
 #'   `unit_id` and `group`, assigning every unit to a group. Every unit must be assigned exactly
 #'   once; group names are letters and digits, starting with a letter. Unit ids number an
 #'   ecoregion's pieces in a province by area, so they can name other land when the inputs change:
-#'   when the table also has the proposal's columns `unit_type`, `ecoregion`, `province` and
-#'   `area_km2` (a written proposal does), each row must still match its unit (area within the
-#'   larger of 1 km^2 and 0.5%), or it is an error naming the units. Other columns are ignored.
+#'   when the table also has the proposal's columns `unit_type`, `ecoregion`, `province`,
+#'   `area_km2`, `point_x` and `point_y` (a written proposal does), each row must still match its
+#'   unit (area within the larger of 1 km^2 and 0.5%; the point within 100 m of the unit's land, so
+#'   that two small pieces of about the same area that swap ids are caught), or it is an error
+#'   naming the units. Each of these columns is checked when the table has it. Other columns are
+#'   ignored.
 #' @param pairs ecoregions of different ecozones that may share a group: a `data.frame` or the path
 #'   of a CSV file with columns `ecoregion_a` and `ecoregion_b` (and, e.g., `note`), in the
 #'   spelling of `eco_field`. The default is one pair: Aspen Parkland with Boreal Transition.
@@ -138,7 +141,8 @@
 #'
 #'   Attributes: `"proposal"`, a `data.frame` with one row per unit and columns `unit_id`, `group`
 #'   (the proposed group), `unit_type` (`"tenure"`, `"piece"` or `"part"`, a part of a split piece),
-#'   `ecoregion`, `ecozone`, `province` and `area_km2`, sorted by group; `"log"`, the splits,
+#'   `ecoregion`, `ecozone`, `province`, `area_km2`, and `point_x` and `point_y` (a point inside the
+#'   unit, in the CRS of `area`, rounded to whole units), sorted by group; `"log"`, the splits,
 #'   merges, small groups left alone and groups that break the rules; `"over_limits"`, the names of the tiles over `max_km2` or
 #'   `max_hull_ratio` (`character(0)` if none); and `"dropped_members"`, a `data.frame` of the
 #'   tenures the crosswalk dropped, kept whole: `fma_name`, `area_km2` and the `tile` each went to
@@ -227,7 +231,7 @@ build_studyarea_partition <- function(
   proposed <- .nameGroups(facts)[ug]
   proposal <- .proposalTable(st, proposed)
 
-  final <- if (is.null(table)) proposed else .applyGroupsTable(table, st)
+  final <- if (is.null(table)) proposed else .applyGroupsTable(table, st, units)
   problems <- .groupProblems(final, st, hulls, adj, cm, lim)
   if (length(problems)) {
     ## in the log too: a long warning is cut short when printed
@@ -352,8 +356,8 @@ build_studyarea_partition <- function(
 
 ## The groups table (a data.frame or a CSV path) as `unit_id`, `group`, sorted by `unit_id`; with
 ## `describe = TRUE`, also the proposal's columns that describe each unit (`unit_type`,
-## `ecoregion`, `province`, `area_km2`) that the table has. The cache key reads it without them,
-## as they do not change the result.
+## `ecoregion`, `province`, `area_km2`, `point_x`, `point_y`) that the table has. The cache key
+## reads it without them, as they do not change the result.
 .readGroupsTable <- function(groups, describe = FALSE) {
   if (is.character(groups) && length(groups) == 1L) {
     groups <- utils::read.csv(
@@ -377,8 +381,8 @@ build_studyarea_partition <- function(
     for (cl in intersect(c("unit_type", "ecoregion", "province"), names(groups))) {
       out[[cl]] <- as.character(groups[[cl]])
     }
-    if ("area_km2" %in% names(groups)) {
-      out$area_km2 <- as.numeric(groups$area_km2)
+    for (cl in intersect(c("area_km2", "point_x", "point_y"), names(groups))) {
+      out[[cl]] <- as.numeric(groups[[cl]])
     }
   }
   out <- out[order(out$unit_id, out$group, method = "radix"), , drop = FALSE]
@@ -386,10 +390,10 @@ build_studyarea_partition <- function(
   out
 }
 
-## The group of each unit (`st`, one row per unit), from the groups table; stops naming any unit
-## assigned more than once, unknown or missing, any group name that is not letters and digits, and
-## any unit the table describes otherwise (`.checkTableUnits()`).
-.applyGroupsTable <- function(table, st) {
+## The group of each unit (`st`, one row per unit, and `units`, their polygons), from the groups
+## table; stops naming any unit assigned more than once, unknown or missing, any group name that is
+## not letters and digits, and any unit the table describes otherwise (`.checkTableUnits()`).
+.applyGroupsTable <- function(table, st, units) {
   ids <- st$id
   say <- function(x) paste(sQuote(sort(unique(x), method = "radix")), collapse = ", ")
   dup <- table$unit_id[duplicated(table$unit_id)]
@@ -412,15 +416,18 @@ build_studyarea_partition <- function(
       call. = FALSE
     )
   }
-  .checkTableUnits(table, st)
+  .checkTableUnits(table, st, units)
   table$group[match(ids, table$unit_id)]
 }
 
-## Stop when the table's description of a unit (its `unit_type`, `ecoregion`, `province` or
-## `area_km2`, where the table has them) differs from the unit's: the id then names other land, as
-## after an input change renumbers an ecoregion's pieces. Areas agree within the larger of
-## `tol_km2` and `tol_share` of the unit's area. Each mismatching unit is named, with what differs.
-.checkTableUnits <- function(table, st, tol_km2 = 1, tol_share = 0.005) {
+## Stop when the table's description of a unit (its `unit_type`, `ecoregion`, `province`,
+## `area_km2` or point, where the table has them) differs from the unit's: the id then names other
+## land, as after an input change renumbers an ecoregion's pieces. Areas agree within the larger of
+## `tol_km2` and `tol_share` of the unit's area, which small pieces of about the same area meet
+## even when they swap ids; so the point (`point_x`, `point_y`) must lie within `tol_m` (CRS units)
+## of the unit's polygons (`units`, in the order of `st`). Each mismatching unit is named, with
+## what differs.
+.checkTableUnits <- function(table, st, units, tol_km2 = 1, tol_share = 0.005, tol_m = 100) {
   t <- table[match(st$id, table$unit_id), , drop = FALSE]
   same <- function(a, b) {
     a <- ifelse(is.na(a) | a == "", "NA", a)
@@ -448,6 +455,20 @@ build_studyarea_partition <- function(
   if ("area_km2" %in% names(t)) {
     bad <- is.na(t$area_km2) | abs(t$area_km2 - st$area) > pmax(tol_km2, tol_share * st$area)
     why <- note(why, bad, sprintf("%.1f km2 in the table, %.1f km2 now", t$area_km2, st$area))
+  }
+  if (all(c("point_x", "point_y") %in% names(t))) {
+    has <- !is.na(t$point_x) & !is.na(t$point_y)
+    d <- rep(NA_real_, nrow(st))
+    if (any(has)) {
+      pts <- terra::vect(cbind(t$point_x[has], t$point_y[has]), crs = terra::crs(units))
+      d[has] <- terra::distance(pts, units[has, ], pairwise = TRUE)
+    }
+    bad <- !has | d > tol_m
+    why <- note(
+      why,
+      bad,
+      ifelse(has, sprintf("its point lies %.2f km outside it", d / 1000), "no point in the table")
+    )
   }
   bad <- nzchar(why)
   if (any(bad)) {
@@ -952,12 +973,16 @@ build_studyarea_partition <- function(
 }
 
 ## One row per unit: `id`, `type`, `eco`, `zone` (ecozone), `prov`, `set`, `member`, `area`
-## (ellipsoidal km2, its slivers included), `aplan` (planar km2) and centroid `x`, `y`.
+## (ellipsoidal km2, its slivers included), `aplan` (planar km2), centroid `x`, `y` and a point
+## inside the unit, `point_x`, `point_y` (rounded to whole CRS units).
 .unitTable <- function(units, slivers, ecoProv) {
   st <- cbind(
     as.data.frame(units)[, c("id", "type", "eco", "prov", "set", "member")],
     .unitBasics(units)
   )
+  inside <- round(terra::crds(terra::centroids(units, inside = TRUE)))
+  st$point_x <- inside[, 1]
+  st$point_y <- inside[, 2]
   if (nrow(slivers)) {
     add <- tapply(slivers$area, slivers$id, sum)
     i <- match(names(add), st$id)
@@ -1478,6 +1503,8 @@ build_studyarea_partition <- function(
     ecozone = st$zone,
     province = st$prov,
     area_km2 = st$area,
+    point_x = st$point_x,
+    point_y = st$point_y,
     stringsAsFactors = FALSE
   )
   rank <- match(p$unit_type, c("tenure", "piece", "part"))

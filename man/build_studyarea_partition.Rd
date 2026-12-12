@@ -55,9 +55,12 @@ ecodistrict and ecoregion layers carry no ecoprovince code, so it is taken from 
 \code{unit_id} and \code{group}, assigning every unit to a group. Every unit must be assigned exactly
 once; group names are letters and digits, starting with a letter. Unit ids number an
 ecoregion's pieces in a province by area, so they can name other land when the inputs change:
-when the table also has the proposal's columns \code{unit_type}, \code{ecoregion}, \code{province} and
-\code{area_km2} (a written proposal does), each row must still match its unit (area within the
-larger of 1 km^2 and 0.5\%), or it is an error naming the units. Other columns are ignored.}
+when the table also has the proposal's columns \code{unit_type}, \code{ecoregion}, \code{province},
+\code{area_km2}, \code{point_x} and \code{point_y} (a written proposal does), each row must still match its
+unit (area within the larger of 1 km^2 and 0.5\%; the point within 100 m of the unit's land, so
+that two small pieces of about the same area that swap ids are caught), or it is an error
+naming the units. Each of these columns is checked when the table has it. Other columns are
+ignored.}
 
 \item{pairs}{ecoregions of different ecozones that may share a group: a \code{data.frame} or the path
 of a CSV file with columns \code{ecoregion_a} and \code{ecoregion_b} (and, e.g., \code{note}), in the
@@ -109,7 +112,8 @@ by \code{", "}; a tenure's is its jurisdiction) and \code{area_km2};
 
 Attributes: \code{"proposal"}, a \code{data.frame} with one row per unit and columns \code{unit_id}, \code{group}
 (the proposed group), \code{unit_type} (\code{"tenure"}, \code{"piece"} or \code{"part"}, a part of a split piece),
-\code{ecoregion}, \code{ecozone}, \code{province} and \code{area_km2}, sorted by group; \code{"log"}, the splits,
+\code{ecoregion}, \code{ecozone}, \code{province}, \code{area_km2}, and \code{point_x} and \code{point_y} (a point inside the
+unit, in the CRS of \code{area}, rounded to whole units), sorted by group; \code{"log"}, the splits,
 merges, small groups left alone and groups that break the rules; \code{"over_limits"}, the names of the tiles over \code{max_km2} or
 \code{max_hull_ratio} (\code{character(0)} if none); and \code{"dropped_members"}, a \code{data.frame} of the
 tenures the crosswalk dropped, kept whole: \code{fma_name}, \code{area_km2} and the \code{tile} each went to
