@@ -1867,8 +1867,8 @@ studyAreaPartition <- function(
     c("Ecoregions", shp),
     c("Ecoprovinces", shp),
     c("Ecodistricts", shp),
-    ## the CanVec archive holds one shapefile per feature type; only this one is read
-    c(.slug("Provinces and Territories"), "^geo_political_region_2\\.(shp|dbf|shx|prj|cpg)$")
+    ## the CanVec archive holds one shapefile per feature type; only the province layer is read
+    c(.slug(.provinceLayerKey), paste0("^", .provinceLayerName, "\\.(shp|dbf|shx|prj|cpg)$"))
   )
   unlist(lapply(where, function(w) {
     dir <- file.path(destinationPath, w[[1L]])

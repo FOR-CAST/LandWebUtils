@@ -74,6 +74,12 @@ prepEcodistrictLayer <- function(destinationPath, targetCRS = LandWebCRS) {
   )
 }
 
+## The provinces and territories of `nationalReportingLayers()`: the layer's key, whose `.slug()` is
+## the directory the CanVec archive is unpacked in, and the one shapefile of the archive that is
+## read. `.partitionInputFiles()` lists that shapefile for the partition's cache key by these names.
+.provinceLayerKey <- "Provinces and Territories"
+.provinceLayerName <- "geo_political_region_2"
+
 ## Filesystem-safe slug for generated directory/file names. NB: deliberately NOT
 ## `make.names()`, which maps spaces to DOTS ("National Ecozones" ->
 ## "National.Ecozones"); dot-laden names are awkward on Windows (and for Windows
@@ -507,7 +513,7 @@ nationalReportingLayers <- function() {
   }
   out <- rbind(
     tibble::tibble(
-      key = "Provinces and Territories",
+      key = .provinceLayerKey,
       NAME_SHORT = "Province",
       isTenure = FALSE,
       cross = FALSE,
@@ -518,10 +524,11 @@ nationalReportingLayers <- function() {
       labelCols = "juri_en",
       where = NA_character_,
       query = paste(
-        "SELECT juri_en FROM geo_political_region_2",
+        "SELECT juri_en FROM",
+        .provinceLayerName,
         "WHERE ctry_en = 'Canada' AND juri >= 92 AND juri <= 104"
       ),
-      layer = "geo_political_region_2",
+      layer = .provinceLayerName,
       dissolve = TRUE,
       ## the two-letter codes #8 named the units by (from GADM)
       labelMap = list(.canadaJurisdictionCodes())

@@ -994,6 +994,79 @@ test_that("the partition inputs are the LandWeb area and partner tenures in the 
   expect_identical(inp$provinces$Name, "AB")
 })
 
+test_that("the cache key lists every file the partition's input readers read", {
+  ## each download unpacks to shapefiles in the directory its reader chose, so the test sees where
+  ## the readers look; the CanVec archive also holds a layer the partition does not read
+  dest <- withr::local_tempdir()
+  canvec <- function() {
+    sf::st_sf(
+      juri_en = "Alberta",
+      ctry_en = "Canada",
+      juri = 96L,
+      geometry = sfc_km(rect_km(-5, -5, 25, 15))
+    )
+  }
+  layers <- list(
+    landweb_ltfc_v10 = sf::st_sf(LTFC10 = 100, geometry = sfc_km(rect_km(0, 0, 10, 10))),
+    landweb_ltfc_v8c = sf::st_sf(LTHFC = 100, geometry = sfc_km(rect_km(0, 0, 20, 10))),
+    FMAs = tenure_layer("T1", list(rect_km(1, 1, 5, 5))),
+    ecoregions = eco_layer("E", list(rect_km(0, 0, 20, 10))),
+    ecoprovinces = province_layer("9.1", list(rect_km(0, 0, 20, 10))),
+    ecodistricts = district_grid(0, 0, 20, 10, 10),
+    geo_political_region_2 = canvec(),
+    geo_political_region_1 = canvec()
+  )
+  archives <- list(
+    landweb_ltfc_v10.zip = "landweb_ltfc_v10",
+    landweb_ltfc_v8c.zip = "landweb_ltfc_v8c",
+    ecoregion_shp.zip = "ecoregions",
+    ecoprovince_shp.zip = "ecoprovinces",
+    ecodistrict_shp.zip = "ecodistricts",
+    canvec_1M_CA_Admin_shp.zip = c("geo_political_region_2", "geo_political_region_1")
+  )
+  archives[[paste0(.fmaDriveId, ".zip")]] <- "FMAs"
+  read <- character(0)
+  realRead <- spatialutils::read_vector
+  testthat::local_mocked_bindings(
+    download_once = function(...) invisible(NULL),
+    drive_download_once = function(...) invisible(NULL),
+    archive_extract_once = function(archive, dir, ...) {
+      expect_true(basename(archive) %in% names(archives))
+      for (nm in archives[[basename(archive)]]) {
+        f <- file.path(dir, paste0(nm, ".shp"))
+        if (!file.exists(f)) {
+          sf::st_write(layers[[nm]], f, quiet = TRUE)
+        }
+      }
+      invisible(dir)
+    },
+    .package = "workflowtools"
+  )
+  testthat::local_mocked_bindings(
+    read_vector = function(src, ...) {
+      read <<- c(read, src)
+      realRead(src, ...)
+    },
+    .package = "spatialutils"
+  )
+  testthat::local_mocked_bindings(studyAreaCrosswalk = function(...) {
+    partition_crosswalk("T1", "E", "E")
+  })
+  inp <- suppressWarnings(suppressMessages(.partitionInputs(dest, "EPSG:3400", "AB")))
+  expect_identical(inp$provinces$Name, "AB")
+  read <- unique(normalizePath(read))
+  ## v10 and v8c, the tenures, the three AAFC layers and the CanVec province layer
+  expect_length(read, 7L)
+  listed <- normalizePath(.partitionInputFiles(dest))
+  parts <- unlist(lapply(read, function(f) {
+    stem <- sub("\\.shp$", "", basename(f))
+    list.files(dirname(f), paste0("^", stem, "\\.(shp|dbf|shx|prj)$"), full.names = TRUE)
+  }))
+  expect_length(parts, 4L * 7L)
+  expect_true(all(normalizePath(parts) %in% listed))
+  expect_false(any(grepl("geo_political_region_1", listed)))
+})
+
 ## ---- studyAreaPartition(): the cache key, atomic writes ----------------------------------------
 
 test_that("studyAreaPartition rebuilds when the target CRS changes", {
