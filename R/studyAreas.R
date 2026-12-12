@@ -118,30 +118,52 @@ extractFMU <- function(fmus, name) {
 
 #' Extract boundary polygon(s) for a LandWeb study area
 #'
-#' Resolves a study-area `name` to an `sf` boundary. The primary case is a **tile of the
-#' partition** of the LandWeb area ([studyAreaPartition()]): the group's whole land, its tenures
-#' and its untenured land. Alberta FMU names and the `"random"` test area are
-#' handled specially. A name that is not a tile but is an **ecoregion study-area group** of the
-#' crosswalk (see [build_studyarea_crosswalk()]) resolves to the union of its member FMA/TSA/FML
-#' polygons, looked up in `crosswalk`, and legacy single-FMA registry names ([LandWebStudyAreas])
-#' still resolve for back-compatibility. Two kinds of crosswalk group are an error instead: one
-#' whose tenures all lie outside the partition's jurisdictions (the Ontario groups), and one whose
-#' tenures are in the partition but in tiles of other names (a group merged, split or renamed by
-#' the partition); the error names the tiles that hold its tenures. [prepStudyAreaTenures()] is the
-#' union of a tile's own tenures.
+#' Resolves a study-area `name` to an `sf` boundary. `"random"` (a test area) and Alberta FMU names
+#' are handled first. Every other name, a legacy one included, first needs the partition of the
+#' LandWeb area into study-area groups ([studyAreaPartition()]): `partition` when given, else the
+#' cached partition, built when the cache does not match. A build downloads the tenure layer and the
+#' LTHFC maps from Google Drive (credentials needed), the CanVec province layer and the AAFC
+#' ecoregion, ecoprovince and ecodistrict layers.
 #'
-#' @param name A study-area group token (e.g. `"WesternAlbertaUpland"`), an Alberta
-#'   FMU name, `"random"`, or a legacy [LandWebStudyAreas] name.
-#' @param crosswalk the study-area grouping crosswalk (see [studyAreaCrosswalk()]).
-#'   If `NULL` (default) it is built/loaded via [studyAreaCrosswalk()]; pass a
-#'   precomputed one (e.g. a cached pipeline target) to avoid rebuilding it.
+#' A tile name returns the tile: the group's whole land, its tenures and its untenured land. The
+#' tiles are those of the groups table passed as `groups` in `...` (or the table `partition` was
+#' built with); with neither `partition` nor `groups`, they are the builder's proposal, and a message
+#' says so.
+#'
+#' A name that is not a tile is an error when it is a group of the crosswalk
+#' ([build_studyarea_crosswalk()]) whose tenures all lie outside the partition's jurisdictions (the
+#' Ontario groups), or whose tenures are in tiles of other names (a group the partition merged,
+#' split or renamed; the error names those tiles). A legacy single-FMA registry name
+#' ([LandWebStudyAreas]) resolves to its FMA polygons. Any other name is an error that lists the
+#' tiles. [prepStudyAreaTenures()] is the union of a tile's own tenures.
+#'
+#' @param name A study-area group (a tile name, e.g. `"WesternAlbertaUpland"`), an Alberta FMU
+#'   name, `"random"`, or a legacy [LandWebStudyAreas] name.
+#' @param crosswalk the study-area crosswalk of every tenure ([studyAreaCrosswalk()]), which tells
+#'   a group whose tenures all lie outside the partition's jurisdictions from an unknown name. If
+#'   `NULL` (default) it is loaded via [studyAreaCrosswalk()] when a name is not a tile. For
+#'   `prepStudyAreaTenures()`, the crosswalk whose `name_short`s the tile's `members` list; default
+#'   the partition's own.
+#' @param partition a partition as returned by [studyAreaPartition()]. When given, it is used and
+#'   nothing is built or read, so a caller can build the partition once and hand it to many calls.
+#' @param ... when `partition` is `NULL`, passed to [studyAreaPartition()]: `groups` (the groups
+#'   table, a `data.frame` or the path of a CSV file), `pairs`, `jurisdictions`, the size limits
+#'   (`small_km2`, `min_km2`, `max_km2`, `max_hull_ratio`) and the other parameters it lists, and
+#'   `cache`.
 #'
 #' @inheritParams prepFMAs
 #'
 #' @return `sf` polygons object.
 #'
 #' @export
-prepStudyArea <- function(name, destinationPath, targetCRS = LandWebCRS, crosswalk = NULL) {
+prepStudyArea <- function(
+  name,
+  destinationPath,
+  targetCRS = LandWebCRS,
+  crosswalk = NULL,
+  partition = NULL,
+  ...
+) {
   if (grepl("random", name)) {
     return(prepTestStudyArea(destinationPath, targetCRS, .seed = 867))
   }
@@ -149,20 +171,19 @@ prepStudyArea <- function(name, destinationPath, targetCRS = LandWebCRS, crosswa
     return(prepFMUs(destinationPath, targetCRS) |> extractFMU(name))
   }
   ## a tile of the partition of the LandWeb area (the whole-area study-area groups)
-  part <- studyAreaPartition(destinationPath, targetCRS)
+  part <- .studyAreaPartitionFor(destinationPath, targetCRS, partition, ...)
   tiles <- part$tiles
   if (name %in% tiles[["group"]]) {
     tile <- tiles[tiles[["group"]] == name, ]
     return(sf::st_sf(studyAreaName = name, geometry = sf::st_geometry(tile)))
   }
-  ## a current ecoregion study-area GROUP: union the group's member FMAs.
-  if (is.null(crosswalk)) {
-    crosswalk <- studyAreaCrosswalk(destinationPath, targetCRS)
-  }
   .stopIfRenamed(name, part)
   ## a current group whose tenures are all outside the partition's jurisdictions (the Ontario
   ## groups) has no tile, and is not simulated: do not hand back its tenures instead
-  if (name %in% crosswalk[["group"]] && !name %in% part$crosswalk[["group"]]) {
+  if (is.null(crosswalk)) {
+    crosswalk <- studyAreaCrosswalk(destinationPath, targetCRS)
+  }
+  if (name %in% crosswalk[["group"]]) {
     stop(
       "study area '",
       name,
@@ -171,9 +192,6 @@ prepStudyArea <- function(name, destinationPath, targetCRS = LandWebCRS, crosswa
       call. = FALSE
     )
   }
-  if (name %in% crosswalk[["group"]]) {
-    return(.extractStudyAreaGroup(prepFMAs(destinationPath, targetCRS), name, crosswalk))
-  }
   ## legacy single-FMA / registry name (backward compatible).
   if (grepl(paste(LandWebStudyAreas$Name, collapse = "|"), name)) {
     return(prepFMAs(destinationPath, targetCRS) |> extractFMA(name))
@@ -181,30 +199,40 @@ prepStudyArea <- function(name, destinationPath, targetCRS = LandWebCRS, crosswa
   stop(
     "study area '",
     name,
-    "' is not a grouping (see `studyAreaCrosswalk()$group`), ",
-    "an Alberta FMU, or a legacy study area (`LandWebStudyAreas$Name`)."
+    "' is not a tile of the partition (",
+    .tileList(tiles),
+    "), an Alberta FMU, or a legacy study area (`LandWebStudyAreas$Name`).",
+    call. = FALSE
   )
 }
 
 #' @return `prepStudyAreaTenures` returns the tenures of tile `name` as one `sf` polygon in column
 #'   `studyAreaName`: the crosswalk tenures in the tile (its `members`, matched by `name_short` in
-#'   the crosswalk of [studyAreaPartition()], or `crosswalk`) and the tenures the crosswalk dropped
-#'   that joined the tile (the `dropped_members` attribute), so that it matches the tile's tenured
-#'   land. Where the partition split a crosswalk group (e.g. its NT tenure went to another tile), a
-#'   tile with the group's name holds only its own part. A crosswalk group with no tile of its name
-#'   is an error naming the tiles that hold its tenures.
+#'   the crosswalk of the partition, or `crosswalk`) and the tenures the crosswalk dropped that
+#'   joined the tile (the `dropped_members` attribute), so that it matches the tile's tenured land.
+#'   Where the partition split a crosswalk group (e.g. its NT tenure went to another tile), a tile
+#'   with the group's name holds only its own part. A crosswalk group with no tile of its name is an
+#'   error naming the tiles that hold its tenures; any other name that is not a tile is an error
+#'   that lists the tiles.
 #'
 #' @export
 #' @rdname prepStudyArea
-prepStudyAreaTenures <- function(name, destinationPath, targetCRS = LandWebCRS, crosswalk = NULL) {
-  part <- studyAreaPartition(destinationPath, targetCRS)
+prepStudyAreaTenures <- function(
+  name,
+  destinationPath,
+  targetCRS = LandWebCRS,
+  crosswalk = NULL,
+  partition = NULL,
+  ...
+) {
+  part <- .studyAreaPartitionFor(destinationPath, targetCRS, partition, ...)
   if (is.null(crosswalk)) {
     crosswalk <- part$crosswalk
   }
   .stopIfRenamed(name, part)
   tiles <- part$tiles
   if (!name %in% tiles[["group"]]) {
-    stop("no tile '", name, "' in `studyAreaPartition()`.", call. = FALSE)
+    stop("no tile '", name, "' in the partition (", .tileList(tiles), ").", call. = FALSE)
   }
   shorts <- strsplit(tiles[["members"]][tiles[["group"]] == name], ", ", fixed = TRUE)[[1L]]
   fma <- crosswalk[["fma_name"]][crosswalk[["name_short"]] %in% shorts]
@@ -212,6 +240,40 @@ prepStudyAreaTenures <- function(name, destinationPath, targetCRS = LandWebCRS, 
   dropped <- attr(part, "dropped_members")
   extra <- dropped[["fma_name"]][dropped[["tile"]] == name]
   .extractStudyAreaGroup(prepFMAs(destinationPath, targetCRS), name, own, extra)
+}
+
+## The partition for prepStudyArea() and prepStudyAreaTenures(): `partition` when given (nothing is
+## built or read), else studyAreaPartition() with `...`. Says in a message when the tiles are the
+## builder's proposal, as no groups table was given.
+.studyAreaPartitionFor <- function(destinationPath, targetCRS, partition, ...) {
+  dots <- list(...)
+  if (!is.null(partition)) {
+    if (length(dots)) {
+      stop(
+        "give either `partition` or the parameters of `studyAreaPartition()` (",
+        paste(sQuote(names(dots)), collapse = ", "),
+        "), not both.",
+        call. = FALSE
+      )
+    }
+    return(partition)
+  }
+  if (is.null(dots[["groups"]])) {
+    message(
+      "No `groups` table or `partition` given: the study-area tiles are the partition ",
+      "builder's proposal, not a groups table."
+    )
+  }
+  studyAreaPartition(destinationPath, targetCRS, ...)
+}
+
+## The tile names, quoted and joined, for an error message.
+.tileList <- function(tiles) {
+  g <- tiles[["group"]]
+  if (!length(g)) {
+    return("it has no tiles")
+  }
+  paste0("tiles: ", paste(sQuote(sort(g, method = "radix")), collapse = ", "))
 }
 
 ## Stop for a group of the partition's crosswalk (tenures in the jurisdictions) that has no tile of

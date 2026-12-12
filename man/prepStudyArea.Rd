@@ -6,28 +6,47 @@
 \alias{prepTestStudyArea}
 \title{Extract boundary polygon(s) for a LandWeb study area}
 \usage{
-prepStudyArea(name, destinationPath, targetCRS = LandWebCRS, crosswalk = NULL)
+prepStudyArea(
+  name,
+  destinationPath,
+  targetCRS = LandWebCRS,
+  crosswalk = NULL,
+  partition = NULL,
+  ...
+)
 
 prepStudyAreaTenures(
   name,
   destinationPath,
   targetCRS = LandWebCRS,
-  crosswalk = NULL
+  crosswalk = NULL,
+  partition = NULL,
+  ...
 )
 
 prepTestStudyArea(destinationPath, targetCRS = LandWebCRS, .seed = 867)
 }
 \arguments{
-\item{name}{A study-area group token (e.g. \code{"WesternAlbertaUpland"}), an Alberta
-FMU name, \code{"random"}, or a legacy \link{LandWebStudyAreas} name.}
+\item{name}{A study-area group (a tile name, e.g. \code{"WesternAlbertaUpland"}), an Alberta FMU
+name, \code{"random"}, or a legacy \link{LandWebStudyAreas} name.}
 
 \item{destinationPath}{character specifying path to destination directory}
 
 \item{targetCRS}{character specifying the CRS to reproject polygons to}
 
-\item{crosswalk}{the study-area grouping crosswalk (see \code{\link[=studyAreaCrosswalk]{studyAreaCrosswalk()}}).
-If \code{NULL} (default) it is built/loaded via \code{\link[=studyAreaCrosswalk]{studyAreaCrosswalk()}}; pass a
-precomputed one (e.g. a cached pipeline target) to avoid rebuilding it.}
+\item{crosswalk}{the study-area crosswalk of every tenure (\code{\link[=studyAreaCrosswalk]{studyAreaCrosswalk()}}), which tells
+a group whose tenures all lie outside the partition's jurisdictions from an unknown name. If
+\code{NULL} (default) it is loaded via \code{\link[=studyAreaCrosswalk]{studyAreaCrosswalk()}} when a name is not a tile. For
+\code{prepStudyAreaTenures()}, the crosswalk whose \code{name_short}s the tile's \code{members} list; default
+the partition's own.}
+
+\item{partition}{a partition as returned by \code{\link[=studyAreaPartition]{studyAreaPartition()}}. When given, it is used and
+nothing is built or read, so a caller can build the partition once and hand it to many calls.}
+
+\item{...}{when \code{partition} is \code{NULL}, passed to \code{\link[=studyAreaPartition]{studyAreaPartition()}}: \code{groups} (the groups
+table, a \code{data.frame} or the path of a CSV file), \code{pairs}, \code{jurisdictions}, the size limits
+(\code{small_km2}, \code{min_km2}, \code{max_km2}, \code{max_hull_ratio}) and the other parameters it lists, and
+\code{cache}.}
 
 \item{.seed}{integer specifying the random seed to use to generate study area boundary}
 }
@@ -36,22 +55,31 @@ precomputed one (e.g. a cached pipeline target) to avoid rebuilding it.}
 
 \code{prepStudyAreaTenures} returns the tenures of tile \code{name} as one \code{sf} polygon in column
 \code{studyAreaName}: the crosswalk tenures in the tile (its \code{members}, matched by \code{name_short} in
-the crosswalk of \code{\link[=studyAreaPartition]{studyAreaPartition()}}, or \code{crosswalk}) and the tenures the crosswalk dropped
-that joined the tile (the \code{dropped_members} attribute), so that it matches the tile's tenured
-land. Where the partition split a crosswalk group (e.g. its NT tenure went to another tile), a
-tile with the group's name holds only its own part. A crosswalk group with no tile of its name
-is an error naming the tiles that hold its tenures.
+the crosswalk of the partition, or \code{crosswalk}) and the tenures the crosswalk dropped that
+joined the tile (the \code{dropped_members} attribute), so that it matches the tile's tenured land.
+Where the partition split a crosswalk group (e.g. its NT tenure went to another tile), a tile
+with the group's name holds only its own part. A crosswalk group with no tile of its name is an
+error naming the tiles that hold its tenures; any other name that is not a tile is an error
+that lists the tiles.
 }
 \description{
-Resolves a study-area \code{name} to an \code{sf} boundary. The primary case is a \strong{tile of the
-partition} of the LandWeb area (\code{\link[=studyAreaPartition]{studyAreaPartition()}}): the group's whole land, its tenures
-and its untenured land. Alberta FMU names and the \code{"random"} test area are
-handled specially. A name that is not a tile but is an \strong{ecoregion study-area group} of the
-crosswalk (see \code{\link[=build_studyarea_crosswalk]{build_studyarea_crosswalk()}}) resolves to the union of its member FMA/TSA/FML
-polygons, looked up in \code{crosswalk}, and legacy single-FMA registry names (\link{LandWebStudyAreas})
-still resolve for back-compatibility. Two kinds of crosswalk group are an error instead: one
-whose tenures all lie outside the partition's jurisdictions (the Ontario groups), and one whose
-tenures are in the partition but in tiles of other names (a group merged, split or renamed by
-the partition); the error names the tiles that hold its tenures. \code{\link[=prepStudyAreaTenures]{prepStudyAreaTenures()}} is the
-union of a tile's own tenures.
+Resolves a study-area \code{name} to an \code{sf} boundary. \code{"random"} (a test area) and Alberta FMU names
+are handled first. Every other name, a legacy one included, first needs the partition of the
+LandWeb area into study-area groups (\code{\link[=studyAreaPartition]{studyAreaPartition()}}): \code{partition} when given, else the
+cached partition, built when the cache does not match. A build downloads the tenure layer and the
+LTHFC maps from Google Drive (credentials needed), the CanVec province layer and the AAFC
+ecoregion, ecoprovince and ecodistrict layers.
+}
+\details{
+A tile name returns the tile: the group's whole land, its tenures and its untenured land. The
+tiles are those of the groups table passed as \code{groups} in \code{...} (or the table \code{partition} was
+built with); with neither \code{partition} nor \code{groups}, they are the builder's proposal, and a message
+says so.
+
+A name that is not a tile is an error when it is a group of the crosswalk
+(\code{\link[=build_studyarea_crosswalk]{build_studyarea_crosswalk()}}) whose tenures all lie outside the partition's jurisdictions (the
+Ontario groups), or whose tenures are in tiles of other names (a group the partition merged,
+split or renamed; the error names those tiles). A legacy single-FMA registry name
+(\link{LandWebStudyAreas}) resolves to its FMA polygons. Any other name is an error that lists the
+tiles. \code{\link[=prepStudyAreaTenures]{prepStudyAreaTenures()}} is the union of a tile's own tenures.
 }

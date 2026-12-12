@@ -124,13 +124,11 @@ test_that(".extractStudyAreaGroup unions a group's member FMAs", {
   expect_equal(round(as.numeric(sf::st_area(sa)) / 1e6), 3200) # 40km x 80km union
 })
 
-test_that("prepStudyArea rejects an unknown study area", {
-  testthat::local_mocked_bindings(
-    studyAreaPartition = function(...) list(tiles = data.frame(group = character()))
-  )
+test_that("prepStudyArea rejects an unknown study area, listing the tiles", {
+  part <- list(tiles = data.frame(group = c("Untenured", "GroupA")))
   cw <- data.frame(group = "GroupA", fma_name = "FMA One", stringsAsFactors = FALSE)
   expect_snapshot(
-    prepStudyArea("ZZZNonExistent", destinationPath = tempdir(), crosswalk = cw),
+    prepStudyArea("ZZZNonExistent", destinationPath = tempdir(), crosswalk = cw, partition = part),
     error = TRUE
   )
 })

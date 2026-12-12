@@ -73,31 +73,43 @@ jurisdiction_layer <- function(codes, geoms) {
 ## AB); `...` sets its parameters. As the fixtures are km-scale, the compactness ratio's buffer is
 ## 1 km and the fragment fallback is off (`min_km2 = 0`) unless given.
 run_partition <- function(inputs, ...) {
-  ecoprovinces <- inputs$ecoprovinces
-  if (is.null(ecoprovinces)) {
-    ecoprovinces <- province_layer("9.1", list(rect_km(-100, -100, 200, 200)))
-  }
-  provinces <- inputs$provinces
-  if (is.null(provinces)) {
-    provinces <- jurisdiction_layer("AB", list(rect_km(-100, -100, 200, 200)))
-  }
   args <- utils::modifyList(list(hull_buffer_m = 1000, min_km2 = 0), list(...))
-  out <- suppressMessages(do.call(
-    build_studyarea_partition,
-    c(
-      list(
-        area = inputs$area,
-        eco = inputs$eco,
-        tenures = inputs$tenures,
-        crosswalk = inputs$crosswalk,
-        districts = inputs$districts,
-        ecoprovinces = ecoprovinces,
-        provinces = provinces
-      ),
-      args
-    )
-  ))
+  out <- suppressMessages(do.call(build_studyarea_partition, c(partition_layers(inputs), args)))
   list(inputs = inputs, out = out)
+}
+
+## The builder's input layers from `inputs`, with one ecoprovince ("9.1") and one province (AB) over
+## everything when they are absent.
+partition_layers <- function(inputs) {
+  if (is.null(inputs$ecoprovinces)) {
+    inputs$ecoprovinces <- province_layer("9.1", list(rect_km(-100, -100, 200, 200)))
+  }
+  if (is.null(inputs$provinces)) {
+    inputs$provinces <- jurisdiction_layer("AB", list(rect_km(-100, -100, 200, 200)))
+  }
+  inputs[c("area", "eco", "tenures", "crosswalk", "districts", "ecoprovinces", "provinces")]
+}
+
+## Make `studyAreaPartition()` build from `inputs` (as `run_partition()` takes them) with the real
+## builder, caching in a temporary directory, with one input file for the cache key. Returns the
+## directory and a counter of the builds (`counter$n`).
+local_partition_inputs <- function(inputs, env = parent.frame()) {
+  dir <- withr::local_tempdir(.local_envir = env)
+  file <- file.path(dir, "layer.shp")
+  writeLines("layer", file)
+  counter <- new.env()
+  counter$n <- 0L
+  layers <- partition_layers(inputs)
+  testthat::local_mocked_bindings(
+    .partitionInputs = function(...) {
+      counter$n <- counter$n + 1L
+      layers
+    },
+    .partitionInputFiles = function(destinationPath) file,
+    .partitionCrosswalk = function(...) layers$crosswalk,
+    .env = env
+  )
+  list(dir = dir, counter = counter)
 }
 
 ## The group of the tile holding the point (x, y), in km from the fixture origin.
