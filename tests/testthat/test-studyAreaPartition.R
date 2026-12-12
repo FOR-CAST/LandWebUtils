@@ -611,6 +611,30 @@ test_that("a groups table replaces the proposal", {
   expect_identical(sf::st_drop_geometry(r$out$tiles), sf::st_drop_geometry(q$out$tiles))
 })
 
+test_that("a groups table whose units changed under it is an error", {
+  ## Big Lake Plain's two pieces swap rank when the eastern one grows from 100 to 140 km2, so the
+  ## ids BigLakePlain_AB_1 and _AB_2 name each other's land
+  run <- function(x1, ...) {
+    inputs <- list(
+      area = sfc_km(rect_km(0, 0, x1, 10)),
+      eco = eco_layer("Big Lake Plain", list(rect_km(0, 0, 40, 10))),
+      tenures = tenure_layer("T", list(rect_km(12, 0, 20, 10))),
+      crosswalk = partition_crosswalk("T", "BigLakePlain", "Big Lake Plain"),
+      districts = district_grid(0, 0, 40, 10, 5)
+    )
+    run_partition(inputs, small_km2 = 0, max_km2 = 1000, ...)
+  }
+  tab <- attr(run(30)$out, "proposal")
+  tab$group <- c("Middle", "West", "East")[match(
+    tab$unit_id,
+    c("T", "BigLakePlain_AB_1", "BigLakePlain_AB_2")
+  )]
+  expect_no_error(run(30, groups = tab))
+  expect_error(run(34, groups = tab), "BigLakePlain_AB_1.*BigLakePlain_AB_2")
+  ## a table with ids and groups only is not checked
+  expect_no_error(run(34, groups = tab[, c("unit_id", "group")]))
+})
+
 test_that("a groups table with unknown, missing or repeated units is an error", {
   inputs <- row_inputs()
   prop <- attr(run_partition(inputs, small_km2 = 150, max_km2 = 1000)$out, "proposal")

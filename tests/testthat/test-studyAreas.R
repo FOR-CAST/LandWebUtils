@@ -36,6 +36,7 @@ sq_m <- function(x0, x1, y0, y1) {
 partition_tiles <- function() {
   sf::st_sf(
     group = c("GroupA", "Untenured"),
+    members = c("ONE", ""),
     area_km2 = c(1600, 400),
     geometry = sf::st_sfc(
       sf::st_polygon(list(rbind(c(0, 0), c(4e4, 0), c(4e4, 4e4), c(0, 4e4), c(0, 0)))),
@@ -81,6 +82,7 @@ test_that("prepStudyAreaTenures returns the group's tenures and the dropped ones
       crosswalk = data.frame(
         group = c("GroupA", "GroupB"),
         fma_name = c("FMA One", "FMA Other"),
+        name_short = c("ONE", "OTHER"),
         stringsAsFactors = FALSE
       )
     ),
@@ -100,7 +102,83 @@ test_that("prepStudyAreaTenures returns the group's tenures and the dropped ones
   ## a tile with no crosswalk tenure but a dropped one holds just that
   sa <- prepStudyAreaTenures("Untenured", destinationPath = tempdir())
   expect_equal(as.numeric(sf::st_area(sa)) / 1e6, 100)
-  expect_error(prepStudyAreaTenures("Nowhere", destinationPath = tempdir()), "no FMA polygons")
+  expect_error(prepStudyAreaTenures("Nowhere", destinationPath = tempdir()), "no tile .Nowhere.")
+})
+
+## A partition whose tile "Renamed" holds the tenure ONE of current group GroupA, and whose tile
+## "GroupB" holds TWO but not THREE, the other tenure of current group GroupB (a split set).
+renamed_partition <- function() {
+  tiles <- sf::st_sf(
+    group = c("Renamed", "GroupB", "Other"),
+    members = c("ONE", "TWO", "THREE"),
+    area_km2 = c(1600, 400, 100),
+    geometry = sf::st_sfc(
+      sq_m(0, 4e4, 0, 4e4),
+      sq_m(4e4, 6e4, 0, 2e4),
+      sq_m(0, 1e4, 5e4, 6e4),
+      crs = 3400
+    )
+  )
+  structure(
+    list(
+      tiles = tiles,
+      crosswalk = data.frame(
+        group = c("GroupA", "GroupB", "GroupB"),
+        fma_name = c("FMA One", "FMA Two", "FMA Three"),
+        name_short = c("ONE", "TWO", "THREE"),
+        stringsAsFactors = FALSE
+      )
+    ),
+    dropped_members = data.frame(
+      fma_name = character(0),
+      area_km2 = numeric(0),
+      tile = character(0)
+    )
+  )
+}
+
+test_that("prepStudyArea and prepStudyAreaTenures stop for a group renamed in the partition", {
+  ## GroupA has tenures in the jurisdictions but no tile of that name: it must not fall back to
+  ## its tenures
+  testthat::local_mocked_bindings(
+    studyAreaPartition = function(...) renamed_partition(),
+    studyAreaCrosswalk = function(...) renamed_partition()$crosswalk,
+    prepFMAs = function(...) stop("the tenures must not be read")
+  )
+  expect_error(
+    prepStudyArea("GroupA", destinationPath = tempdir()),
+    "GroupA.* no tile of that name.*Renamed"
+  )
+  expect_error(
+    prepStudyAreaTenures("GroupA", destinationPath = tempdir()),
+    "GroupA.* no tile of that name.*Renamed"
+  )
+})
+
+test_that("prepStudyAreaTenures returns a tile's own tenures when its set was split", {
+  ## tile GroupB holds TWO; the set's other tenure, THREE, is in tile Other
+  fmas <- sf::st_sf(
+    FMA_NAME = c("FMA One", "FMA Two", "FMA Three"),
+    FMU_NAME = NA_character_,
+    TSA_NUMB_1 = NA_character_,
+    FOREST_NAM = NA_character_,
+    FML_NAME = NA_character_,
+    Name = NA_character_,
+    LICENSEE_N = NA_character_,
+    geometry = sf::st_sfc(
+      sq_m(0, 4e4, 0, 4e4),
+      sq_m(4e4, 6e4, 0, 2e4),
+      sq_m(0, 1e4, 5e4, 6e4),
+      crs = 3400
+    )
+  )
+  testthat::local_mocked_bindings(
+    studyAreaPartition = function(...) renamed_partition(),
+    prepFMAs = function(...) fmas
+  )
+  sa <- prepStudyAreaTenures("GroupB", destinationPath = tempdir())
+  expect_equal(as.numeric(sf::st_area(sa)) / 1e6, 400)
+  expect_identical(sa$studyAreaName, "GroupB")
 })
 
 test_that("prepStudyArea stops for a group whose tenures all lie outside the jurisdictions", {

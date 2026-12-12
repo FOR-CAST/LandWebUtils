@@ -34,10 +34,13 @@ precomputed one (e.g. a cached pipeline target) to avoid rebuilding it.}
 \value{
 \code{sf} polygons object.
 
-\code{prepStudyAreaTenures} returns the tenures of group \code{name} as one \code{sf} polygon in column
-\code{studyAreaName}: the tenures of the group's crosswalk rows (those of \code{\link[=studyAreaPartition]{studyAreaPartition()}},
-or \code{crosswalk}) and the tenures the crosswalk dropped that joined the group's tile (the
-\code{dropped_members} attribute), so that it matches the tile's tenured land.
+\code{prepStudyAreaTenures} returns the tenures of tile \code{name} as one \code{sf} polygon in column
+\code{studyAreaName}: the crosswalk tenures in the tile (its \code{members}, matched by \code{name_short} in
+the crosswalk of \code{\link[=studyAreaPartition]{studyAreaPartition()}}, or \code{crosswalk}) and the tenures the crosswalk dropped
+that joined the tile (the \code{dropped_members} attribute), so that it matches the tile's tenured
+land. Where the partition split a crosswalk group (e.g. its NT tenure went to another tile), a
+tile with the group's name holds only its own part. A crosswalk group with no tile of its name
+is an error naming the tiles that hold its tenures.
 }
 \description{
 Resolves a study-area \code{name} to an \code{sf} boundary. The primary case is a \strong{tile of the
@@ -46,8 +49,9 @@ and its untenured land. Alberta FMU names and the \code{"random"} test area are
 handled specially. A name that is not a tile but is an \strong{ecoregion study-area group} of the
 crosswalk (see \code{\link[=build_studyarea_crosswalk]{build_studyarea_crosswalk()}}) resolves to the union of its member FMA/TSA/FML
 polygons, looked up in \code{crosswalk}, and legacy single-FMA registry names (\link{LandWebStudyAreas})
-still resolve for back-compatibility, except that a crosswalk group whose tenures all lie outside
-the partition's jurisdictions (the Ontario groups) is an error. \code{\link[=prepStudyAreaTenures]{prepStudyAreaTenures()}} is the
-union of a crosswalk group's tenures, which is a tile's tenured land when the tile kept that
-group's name.
+still resolve for back-compatibility. Two kinds of crosswalk group are an error instead: one
+whose tenures all lie outside the partition's jurisdictions (the Ontario groups), and one whose
+tenures are in the partition but in tiles of other names (a group merged, split or renamed by
+the partition); the error names the tiles that hold its tenures. \code{\link[=prepStudyAreaTenures]{prepStudyAreaTenures()}} is the
+union of a tile's own tenures.
 }

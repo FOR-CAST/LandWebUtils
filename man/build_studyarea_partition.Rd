@@ -51,13 +51,16 @@ ecodistrict and ecoregion layers carry no ecoprovince code, so it is taken from 
 \code{\link[=nationalReportingLayers]{nationalReportingLayers()}}, whose borders cut the untenured land.}
 
 \item{groups}{\code{NULL} (use the proposal), or a \code{data.frame} or the path of a CSV file with columns
-\code{unit_id} and \code{group}, assigning every unit to a group (other columns are ignored). Every unit
-must be assigned exactly once; group names are letters and digits, starting with a letter.}
+\code{unit_id} and \code{group}, assigning every unit to a group. Every unit must be assigned exactly
+once; group names are letters and digits, starting with a letter. Unit ids number an
+ecoregion's pieces in a province by area, so they can name other land when the inputs change:
+when the table also has the proposal's columns \code{unit_type}, \code{ecoregion}, \code{province} and
+\code{area_km2} (a written proposal does), each row must still match its unit (area within the
+larger of 1 km^2 and 0.5\%), or it is an error naming the units. Other columns are ignored.}
 
 \item{pairs}{ecoregions of different ecozones that may share a group: a \code{data.frame} or the path
 of a CSV file with columns \code{ecoregion_a} and \code{ecoregion_b} (and, e.g., \code{note}), in the
-spelling of \code{eco_field}. The default is the first pair the user allowed: Aspen Parkland with
-Boreal Transition.}
+spelling of \code{eco_field}. The default is one pair: Aspen Parkland with Boreal Transition.}
 
 \item{eco_field}{the column of \code{eco} holding the ecoregion name (default \code{"REGION_NAM"}).}
 

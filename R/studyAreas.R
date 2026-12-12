@@ -124,10 +124,11 @@ extractFMU <- function(fmus, name) {
 #' handled specially. A name that is not a tile but is an **ecoregion study-area group** of the
 #' crosswalk (see [build_studyarea_crosswalk()]) resolves to the union of its member FMA/TSA/FML
 #' polygons, looked up in `crosswalk`, and legacy single-FMA registry names ([LandWebStudyAreas])
-#' still resolve for back-compatibility, except that a crosswalk group whose tenures all lie outside
-#' the partition's jurisdictions (the Ontario groups) is an error. [prepStudyAreaTenures()] is the
-#' union of a crosswalk group's tenures, which is a tile's tenured land when the tile kept that
-#' group's name.
+#' still resolve for back-compatibility. Two kinds of crosswalk group are an error instead: one
+#' whose tenures all lie outside the partition's jurisdictions (the Ontario groups), and one whose
+#' tenures are in the partition but in tiles of other names (a group merged, split or renamed by
+#' the partition); the error names the tiles that hold its tenures. [prepStudyAreaTenures()] is the
+#' union of a tile's own tenures.
 #'
 #' @param name A study-area group token (e.g. `"WesternAlbertaUpland"`), an Alberta
 #'   FMU name, `"random"`, or a legacy [LandWebStudyAreas] name.
@@ -158,6 +159,7 @@ prepStudyArea <- function(name, destinationPath, targetCRS = LandWebCRS, crosswa
   if (is.null(crosswalk)) {
     crosswalk <- studyAreaCrosswalk(destinationPath, targetCRS)
   }
+  .stopIfRenamed(name, part)
   ## a current group whose tenures are all outside the partition's jurisdictions (the Ontario
   ## groups) has no tile, and is not simulated: do not hand back its tenures instead
   if (name %in% crosswalk[["group"]] && !name %in% part$crosswalk[["group"]]) {
@@ -184,10 +186,13 @@ prepStudyArea <- function(name, destinationPath, targetCRS = LandWebCRS, crosswa
   )
 }
 
-#' @return `prepStudyAreaTenures` returns the tenures of group `name` as one `sf` polygon in column
-#'   `studyAreaName`: the tenures of the group's crosswalk rows (those of [studyAreaPartition()],
-#'   or `crosswalk`) and the tenures the crosswalk dropped that joined the group's tile (the
-#'   `dropped_members` attribute), so that it matches the tile's tenured land.
+#' @return `prepStudyAreaTenures` returns the tenures of tile `name` as one `sf` polygon in column
+#'   `studyAreaName`: the crosswalk tenures in the tile (its `members`, matched by `name_short` in
+#'   the crosswalk of [studyAreaPartition()], or `crosswalk`) and the tenures the crosswalk dropped
+#'   that joined the tile (the `dropped_members` attribute), so that it matches the tile's tenured
+#'   land. Where the partition split a crosswalk group (e.g. its NT tenure went to another tile), a
+#'   tile with the group's name holds only its own part. A crosswalk group with no tile of its name
+#'   is an error naming the tiles that hold its tenures.
 #'
 #' @export
 #' @rdname prepStudyArea
@@ -196,9 +201,42 @@ prepStudyAreaTenures <- function(name, destinationPath, targetCRS = LandWebCRS, 
   if (is.null(crosswalk)) {
     crosswalk <- part$crosswalk
   }
+  .stopIfRenamed(name, part)
+  tiles <- part$tiles
+  if (!name %in% tiles[["group"]]) {
+    stop("no tile '", name, "' in `studyAreaPartition()`.", call. = FALSE)
+  }
+  shorts <- strsplit(tiles[["members"]][tiles[["group"]] == name], ", ", fixed = TRUE)[[1L]]
+  fma <- crosswalk[["fma_name"]][crosswalk[["name_short"]] %in% shorts]
+  own <- data.frame(group = rep(name, length(fma)), fma_name = fma, stringsAsFactors = FALSE)
   dropped <- attr(part, "dropped_members")
   extra <- dropped[["fma_name"]][dropped[["tile"]] == name]
-  .extractStudyAreaGroup(prepFMAs(destinationPath, targetCRS), name, crosswalk, extra)
+  .extractStudyAreaGroup(prepFMAs(destinationPath, targetCRS), name, own, extra)
+}
+
+## Stop for a group of the partition's crosswalk (tenures in the jurisdictions) that has no tile of
+## its name: the partition merged, split or renamed it. Names the tiles holding its tenures.
+.stopIfRenamed <- function(name, part) {
+  cw <- part$crosswalk
+  tiles <- part$tiles
+  if (name %in% tiles[["group"]] || !name %in% cw[["group"]]) {
+    return(invisible(FALSE))
+  }
+  shorts <- cw[["name_short"]][cw[["group"]] == name]
+  held <- vapply(
+    strsplit(tiles[["members"]], ", ", fixed = TRUE),
+    function(m) any(shorts %in% m),
+    logical(1)
+  )
+  stop(
+    "study area '",
+    name,
+    "' is a current group whose tenures are in the partition, but there is no tile of that name: ",
+    "its tenures are in tile(s) ",
+    paste(sQuote(tiles[["group"]][held]), collapse = ", "),
+    ". Use those names (see the groups table).",
+    call. = FALSE
+  )
 }
 
 #' @param .seed integer specifying the random seed to use to generate study area boundary
