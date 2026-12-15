@@ -85,6 +85,34 @@ landweb_area <- function(lthfc) {
   sf::st_as_sf(lthfc) |> sf::st_union() |> sf::st_make_valid() |> nngeo::st_remove_holes()
 }
 
+#' An area buffered without the convex hull
+#'
+#' Buffers `x` outward by `width` and dissolves the result into one feature that follows the shape of
+#' `x`. Where a hull would fill every concavity, this keeps them, so a study area with a bay or a gap
+#' between its pieces gets a buffer of the same width all round.
+#'
+#' `x` is repaired with [spatialutils::repair_geoms()] first, never `sf::st_make_valid()`, which drops
+#' polygons whose rings are wound the wrong way. The buffer is `terra::buffer()`.
+#'
+#' @param x `sf`, `sfc` or `SpatVector` polygons.
+#' @param width buffer distance, in the units of the coordinate reference system of `x`.
+#'
+#' @return `sf` with one feature, no attribute columns, in the coordinate reference system of `x`.
+#'
+#' @export
+landweb_buffer <- function(x, width) {
+  crs <- if (inherits(x, c("sf", "sfc"))) {
+    sf::st_crs(x)
+  } else {
+    sf::st_crs(terra::crs(x))
+  }
+  if (inherits(x, c("sf", "sfc"))) {
+    x <- terra::vect(x)
+  }
+  b <- spatialutils::repair_geoms(x) |> terra::buffer(width) |> terra::aggregate()
+  sf::st_sf(geometry = sf::st_geometry(sf::st_as_sf(b)) |> sf::st_set_crs(crs))
+}
+
 #' Ecological units that touch an area, for fitting growth curves
 #'
 #' The polygons of the national ecological framework, at ecozone or ecoprovince level, that intersect

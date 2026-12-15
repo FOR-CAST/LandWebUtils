@@ -1,5 +1,9 @@
 # LandWebUtils (development version)
 
+* New `landweb_lattice_anchor()`, `landweb_lattice_crop()` and `landweb_on_lattice()` define one 240 m grid for every study-area group, with its edges at whole multiples of 240 m from the upper-left corner of the SCANFI v2 30 m grid. A group's 30 m layers are cropped to its extent snapped outward to that grid before they are aggregated by 8, so neighbouring groups share cell edges and a mosaic of their results needs no resampling. A raster off the SCANFI sub-grid, or at a resolution that 240 m is not a multiple of, is an error.
+
+* New `landweb_buffer()` buffers an area and dissolves it into one feature without the convex hull, so a group's simulated landscape (tile plus buffer) keeps the tile's concavities. The area is repaired with terra first, since `sf::st_make_valid()` drops reversed-ring polygons.
+
 * New `build_studyarea_partition()` divides the whole LandWeb area into regional study-area groups, built from units: every tenure, never cut, and the untenured land in pieces by ecoregion and province. It proposes groups (`attr(, "proposal")`) by splitting those over the size or compactness limits and merging small neighbours of one ecozone; a `groups` table (unit to group) replaces the proposal, and each row must still describe its unit.
 
 * New `studyAreaPartition()` builds the partition from the packaged layers once and caches it under `destinationPath`, keyed on the input files, parameters, CRS and package version, with the crosswalk the tiles were built from. Tiles cover AB, BC, SK, MB and NT by default. Adds jsonlite to `Imports`.

@@ -1,7 +1,7 @@
 Type: Package
 Package: LandWebUtils
 Title: Helper functions for the LandWeb project
-Version: 1.1.1.9006
+Version: 1.1.1.9007
 Date: 2026-11-24
 Authors@R: c(
     person("Eliot J B", "McIntire", , "eliot.mcintire@NRCan-RNCan.gc.ca", role = "aut",
@@ -85,6 +85,7 @@ Collate:
     'landweb-reporting.R'
     'landweb-species-units.R'
     'landweb-species.R'
+    'lattice.R'
     'plotting.R'
     'polygon-clean.R'
     'rasterListByPoly.R'

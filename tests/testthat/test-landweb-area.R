@@ -119,3 +119,72 @@ test_that("landweb_lthfc without addBack returns v10 alone", {
   expect_identical(unique(out$source), "v10")
   expect_named(out, c("LTHFC", "area", "source"))
 })
+
+## `x` buffered by terra, as a SpatVector.
+buffered_expanse <- function(x, width) {
+  terra::expanse(terra::buffer(terra::vect(x), width))
+}
+
+test_that("landweb_buffer() buffers without the convex hull", {
+  ## an L of two 10 x 2 km rectangles
+  L <- sf::st_polygon(list(rbind(
+    c(0, 0), c(10000, 0), c(10000, 2000), c(2000, 2000), c(2000, 10000), c(0, 10000), c(0, 0)
+  )))
+  x <- sf::st_sfc(L, crs = 3400)
+  out <- landweb_buffer(x, 1000)
+  ## closed form: area + perimeter * w + 5 convex corners * pi/4 * w^2 - 1 reflex corner * w^2
+  expect_equal(as.numeric(sf::st_area(out)) / 1e6, 75 + 5 * pi / 4, tolerance = 1e-3)
+  expect_equal(
+    terra::expanse(terra::vect(out)),
+    buffered_expanse(x, 1000),
+    tolerance = 1e-6
+  )
+  hull <- sf::st_convex_hull(x)
+  expect_lt(terra::expanse(terra::vect(out)), buffered_expanse(hull, 1000))
+})
+
+test_that("two pieces become one feature with no attributes", {
+  x <- sf::st_sf(
+    id = 1:2,
+    name = c("a", "b"),
+    geometry = sf::st_sfc(square(0, 0, 2000), square(7000, 0, 2000), crs = 3400)
+  )
+  out <- landweb_buffer(x, 1000)
+  expect_s3_class(out, "sf")
+  expect_identical(nrow(out), 1L)
+  expect_identical(names(out), attr(out, "sf_column"))
+  ## 5 km apart: the 1 km buffers do not meet, so the one feature has two parts
+  expect_identical(length(sf::st_cast(sf::st_geometry(out), "POLYGON")), 2L)
+})
+
+test_that("a reversed-ring polygon keeps its full area", {
+  ## the tenure of test-studyAreaPartition.R: its true outline (20 x 10 km, less a 2 x 2 km hole) is
+  ## stored as a hole of the 2 x 2 km "exterior" ring; sf::st_make_valid() would drop it
+  tr <- sf::st_polygon(list(ring_km(12, 4, 14, 6), ring_km(10, 0, 30, 10)))
+  out <- landweb_buffer(sf::st_sfc(tr, crs = part_crs), 1000)
+  ## the buffer fills the hole, so it is the 20 x 10 km rectangle buffered 1 km
+  expect_equal(as.numeric(sf::st_area(out)) / 1e6, 22 * 12 - (4 - pi), tolerance = 5e-3)
+})
+
+test_that("sf, sfc and SpatVector give the same buffer in the input's CRS", {
+  x <- sf::st_sf(id = 1L, geometry = sf::st_sfc(square(0, 0, 4000), crs = 3400))
+  fromSf <- landweb_buffer(x, 1500)
+  fromSfc <- landweb_buffer(sf::st_geometry(x), 1500)
+  fromVect <- landweb_buffer(terra::vect(x), 1500)
+  for (out in list(fromSf, fromSfc, fromVect)) {
+    expect_s3_class(out, "sf")
+    expect_identical(nrow(out), 1L)
+  }
+  expect_equal(sf::st_crs(fromSf), sf::st_crs(x))
+  expect_equal(sf::st_crs(fromSfc), sf::st_crs(x))
+  expect_true(terra::same.crs(terra::crs(terra::vect(fromVect)), terra::crs(terra::vect(x))))
+  expect_equal(as.numeric(sf::st_area(fromSfc)), as.numeric(sf::st_area(fromSf)))
+  expect_equal(as.numeric(sf::st_area(fromVect)), as.numeric(sf::st_area(fromSf)))
+  expect_equal(
+    sum(as.numeric(
+      sf::st_area(sf::st_sym_difference(sf::st_geometry(fromSf), sf::st_geometry(fromVect)))
+    )),
+    0,
+    tolerance = 1e-6
+  )
+})
