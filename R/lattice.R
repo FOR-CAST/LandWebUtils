@@ -12,8 +12,9 @@
 #' * `landweb_on_lattice()` tests whether a raster is at resolution `res` with its cell edges on the
 #'   lattice.
 #'
-#' @param x `SpatRaster` at a resolution that divides `res` (30 m for the SCANFI layers), with its
-#'   cell edges a whole number of its cells from the anchor.
+#' @param x `SpatRaster` in `LandWebCRS` (the anchor is a point in it; this is not checked) at a
+#'   resolution that divides `res` (30 m for the SCANFI layers), with its cell edges a whole number of
+#'   its cells from the anchor.
 #' @param studyArea `sf`, `sfc` or `SpatVector` polygons; projected to the coordinate reference system
 #'   of `x`.
 #' @param res lattice step in metres.
@@ -58,11 +59,11 @@ landweb_lattice_crop <- function(x, studyArea, res = 240, anchor = landweb_latti
   step <- res / terra::res(x)
   if (any(!.is_whole(step, 1e-6)) || any(round(step) < 1)) {
     stop(
-      "the lattice step (",
-      res,
-      " m) does not divide the raster's resolution (",
+      "the raster's resolution (",
       paste(terra::res(x), collapse = " x "),
-      " m)."
+      " m) does not divide the lattice step (",
+      res,
+      " m): the step must be a whole number of its cells."
     )
   }
   rx <- terra::res(x)

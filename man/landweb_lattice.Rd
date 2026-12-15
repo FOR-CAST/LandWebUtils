@@ -24,8 +24,9 @@ landweb_on_lattice(
 )
 }
 \arguments{
-\item{x}{\code{SpatRaster} at a resolution that divides \code{res} (30 m for the SCANFI layers), with its
-cell edges a whole number of its cells from the anchor.}
+\item{x}{\code{SpatRaster} in \code{LandWebCRS} (the anchor is a point in it; this is not checked) at a
+resolution that divides \code{res} (30 m for the SCANFI layers), with its cell edges a whole number of
+its cells from the anchor.}
 
 \item{studyArea}{\code{sf}, \code{sfc} or \code{SpatVector} polygons; projected to the coordinate reference system
 of \code{x}.}

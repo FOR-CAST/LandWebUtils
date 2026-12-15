@@ -106,11 +106,18 @@ landweb_buffer <- function(x, width) {
   } else {
     sf::st_crs(terra::crs(x))
   }
-  if (inherits(x, c("sf", "sfc"))) {
-    x <- terra::vect(x)
+  fixed <- spatialutils::repair_geoms(x)
+  if (nrow(fixed) == 0L) {
+    stop("landweb_buffer(): `x` has no usable polygons (none left after repair).")
   }
-  b <- spatialutils::repair_geoms(x) |> terra::buffer(width) |> terra::aggregate()
-  sf::st_sf(geometry = sf::st_geometry(sf::st_as_sf(b)) |> sf::st_set_crs(crs))
+  b <- terra::buffer(fixed, width)
+  if (nrow(b) == 0L || all(terra::is.empty(b))) {
+    stop("landweb_buffer(): the buffer is empty (check `width` and the units of `x`).")
+  }
+  b <- terra::aggregate(b)
+  ## rebuild the geometry with the input's CRS (st_set_crs() warns when it replaces one)
+  g <- sf::st_geometry(sf::st_as_sf(b))
+  sf::st_sf(geometry = sf::st_sfc(lapply(g, identity), crs = crs))
 }
 
 #' Ecological units that touch an area, for fitting growth curves

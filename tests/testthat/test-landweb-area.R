@@ -128,17 +128,19 @@ buffered_expanse <- function(x, width) {
 test_that("landweb_buffer() buffers without the convex hull", {
   ## an L of two 10 x 2 km rectangles
   L <- sf::st_polygon(list(rbind(
-    c(0, 0), c(10000, 0), c(10000, 2000), c(2000, 2000), c(2000, 10000), c(0, 10000), c(0, 0)
+    c(0, 0),
+    c(10000, 0),
+    c(10000, 2000),
+    c(2000, 2000),
+    c(2000, 10000),
+    c(0, 10000),
+    c(0, 0)
   )))
   x <- sf::st_sfc(L, crs = 3400)
   out <- landweb_buffer(x, 1000)
   ## closed form: area + perimeter * w + 5 convex corners * pi/4 * w^2 - 1 reflex corner * w^2
   expect_equal(as.numeric(sf::st_area(out)) / 1e6, 75 + 5 * pi / 4, tolerance = 1e-3)
-  expect_equal(
-    terra::expanse(terra::vect(out)),
-    buffered_expanse(x, 1000),
-    tolerance = 1e-6
-  )
+  expect_equal(terra::expanse(terra::vect(out)), buffered_expanse(x, 1000), tolerance = 1e-6)
   hull <- sf::st_convex_hull(x)
   expect_lt(terra::expanse(terra::vect(out)), buffered_expanse(hull, 1000))
 })
@@ -181,10 +183,25 @@ test_that("sf, sfc and SpatVector give the same buffer in the input's CRS", {
   expect_equal(as.numeric(sf::st_area(fromSfc)), as.numeric(sf::st_area(fromSf)))
   expect_equal(as.numeric(sf::st_area(fromVect)), as.numeric(sf::st_area(fromSf)))
   expect_equal(
-    sum(as.numeric(
-      sf::st_area(sf::st_sym_difference(sf::st_geometry(fromSf), sf::st_geometry(fromVect)))
-    )),
+    sum(as.numeric(sf::st_area(sf::st_sym_difference(
+      sf::st_geometry(fromSf),
+      sf::st_geometry(fromVect)
+    )))),
     0,
     tolerance = 1e-6
   )
+})
+
+test_that("landweb_buffer() in LandWebCRS gives no warning and keeps the CRS", {
+  x <- sf::st_sfc(square(0, 0, 4000), crs = LandWebCRS)
+  expect_no_warning(out <- landweb_buffer(x, 500))
+  expect_equal(sf::st_crs(out), sf::st_crs(x))
+  expect_no_warning(landweb_buffer(terra::vect(x), 500))
+})
+
+test_that("landweb_buffer() stops when nothing usable is left or the buffer is empty", {
+  flat <- sf::st_sfc(sf::st_polygon(list(rbind(c(0, 0), c(1, 0), c(2, 0), c(0, 0)))), crs = 3400)
+  expect_error(landweb_buffer(flat, 1000), "no usable polygons")
+  x <- sf::st_sfc(square(0, 0, 1000), crs = 3400)
+  expect_error(landweb_buffer(x, -2000), "buffer is empty")
 })
