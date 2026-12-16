@@ -1,6 +1,6 @@
 # LandWebUtils (development version)
 
-* New `landweb_lattice_anchor()`, `landweb_lattice_crop()` and `landweb_on_lattice()` define one 240 m grid for every study-area group, with its edges at whole multiples of 240 m from the upper-left corner of the SCANFI v2 30 m grid. A group's 30 m layers are cropped to its extent snapped outward to that grid before they are aggregated by 8, so neighbouring groups share cell edges and a mosaic of their results needs no resampling. A raster off the SCANFI sub-grid, or at a resolution that 240 m is not a multiple of, is an error.
+* New `landweb_lattice_anchor()`, `landweb_lattice_crop()` and `landweb_on_lattice()` define one 240 m grid for every study-area group, with its edges at whole multiples of 240 m from the upper-left corner of the SCANFI v2 30 m grid. A group's 30 m layers are cropped to its extent snapped outward to that grid before they are aggregated by 8, so neighbouring groups share cell edges and a mosaic of their results needs no resampling. A raster off the SCANFI sub-grid, or at a resolution that 240 m is not a multiple of, is an error, and so is a raster in a coordinate reference system other than the lattice's (new argument `crs`, default `LandWebCRS`; compared with `terra::same.crs()`).
 
 * New `landweb_buffer()` buffers an area and dissolves it into one feature without the convex hull, so a group's simulated landscape (tile plus buffer) keeps the tile's concavities. The area is repaired with terra first, since `sf::st_make_valid()` drops reversed-ring polygons.
 

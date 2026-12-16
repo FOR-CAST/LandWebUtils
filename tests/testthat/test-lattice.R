@@ -173,3 +173,41 @@ test_that("landweb_on_lattice() is FALSE one 30 m cell off, or at another resolu
   expect_false(landweb_on_lattice(mk(ax + 2400, ay - 4800, 30)))
   expect_true(landweb_on_lattice(mk(ax + 3000, ay - 6000, 30), res = 30))
 })
+
+test_that("a raster in another coordinate reference system is an error, whatever its numbers", {
+  ## The same numbers as an on-lattice LandWebCRS raster, in the LCC 2020 land cover's CRS
+  ## (EPSG:3979, another false origin), where they name other places.
+  r <- grid30(ax, ay, 100, 100)
+  terra::crs(r) <- "EPSG:3979"
+  area <- terra::vect(sf::st_sfc(square(ax + 600, ay - 2400, 1200), crs = 3979))
+  expect_error(landweb_lattice_crop(r, area), "coordinate reference system")
+  expect_error(landweb_on_lattice(r, res = 30), "coordinate reference system")
+})
+
+test_that("the CRS test compares definitions, not names", {
+  ## SCANFI's own name for LandWebCRS, as ESRI WKT
+  esri <- paste0(
+    'PROJCS["NAD_1983_Canada_Lambert",GEOGCS["GCS_North_American_1983",',
+    'DATUM["D_North_American_1983",SPHEROID["GRS_1980",6378137.0,298.257222101]],',
+    'PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],',
+    'PROJECTION["Lambert_Conformal_Conic"],PARAMETER["False_Easting",0.0],',
+    'PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",-95.0],',
+    'PARAMETER["Standard_Parallel_1",49.0],PARAMETER["Standard_Parallel_2",77.0],',
+    'PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]'
+  )
+  r <- grid30(ax, ay, 100, 100)
+  terra::crs(r) <- esri
+  expect_true(landweb_on_lattice(r, res = 30))
+  out <- landweb_lattice_crop(r, sq(ax + 600, ay - 2400, 1200))
+  expect_equal(terra::res(out), c(30, 30))
+})
+
+test_that("`crs` names the lattice's coordinate reference system", {
+  r <- grid30(ax, ay, 100, 100)
+  terra::crs(r) <- "EPSG:3979"
+  area <- terra::vect(sf::st_sfc(square(ax + 600, ay - 2400, 1200), crs = 3979))
+  expect_true(landweb_on_lattice(r, res = 30, crs = "EPSG:3979"))
+  out <- landweb_lattice_crop(r, area, crs = "EPSG:3979")
+  expect_true(terra::same.crs(out, "EPSG:3979"))
+  expect_equal(as.vector(terra::ext(out)), as.vector(.lattice_extent(area, 240, a)))
+})

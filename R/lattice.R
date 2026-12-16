@@ -12,14 +12,21 @@
 #' * `landweb_on_lattice()` tests whether a raster is at resolution `res` with its cell edges on the
 #'   lattice.
 #'
-#' @param x `SpatRaster` in `LandWebCRS` (the anchor is a point in it; this is not checked) at a
-#'   resolution that divides `res` (30 m for the SCANFI layers), with its cell edges a whole number of
-#'   its cells from the anchor.
+#' Both stop when `x` is not in the lattice's coordinate reference system (`crs`): the anchor is a
+#' point in that system, so in any other the same numbers name other places, and a raster whose edges
+#' happen to fall on whole steps from the anchor would pass.
+#'
+#' @param x `SpatRaster` in the lattice's coordinate reference system (`crs`) at a resolution that
+#'   divides `res` (30 m for the SCANFI layers), with its cell edges a whole number of its cells from
+#'   the anchor.
 #' @param studyArea `sf`, `sfc` or `SpatVector` polygons; projected to the coordinate reference system
 #'   of `x`.
 #' @param res lattice step in metres.
 #' @param anchor named numeric `c(x =, y =)`: the upper-left corner of the lattice.
 #' @param tol how far from a whole number of cells an edge may be and still count as on the lattice.
+#' @param crs the coordinate reference system of the lattice, in which `anchor` is a point. `x` must be
+#'   in it, as `terra::same.crs()` decides: it compares the definitions, not their names, so SCANFI's
+#'   `NAD_1983_Canada_Lambert` counts as `LandWebCRS`.
 #'
 #' @return `landweb_lattice_anchor()` a named numeric `c(x, y)`. `landweb_lattice_crop()` a
 #'   `SpatRaster` at the resolution of `x`, with the study area's extent snapped to the lattice.
@@ -53,9 +60,28 @@ landweb_lattice_anchor <- function() {
   abs(v - round(v)) <= tol
 }
 
+## Stop unless `x` is in the lattice's coordinate reference system.
+.stop_if_off_lattice_crs <- function(x, crs) {
+  if (!terra::same.crs(x, crs)) {
+    stop(
+      "the raster's coordinate reference system (",
+      terra::crs(x, describe = TRUE)$name,
+      ") is not the lattice's (`crs`): the anchor is a point in the lattice's system, so the ",
+      "raster's cell edges cannot be checked against it."
+    )
+  }
+}
+
 #' @rdname landweb_lattice
 #' @export
-landweb_lattice_crop <- function(x, studyArea, res = 240, anchor = landweb_lattice_anchor()) {
+landweb_lattice_crop <- function(
+  x,
+  studyArea,
+  res = 240,
+  anchor = landweb_lattice_anchor(),
+  crs = LandWebCRS
+) {
+  .stop_if_off_lattice_crs(x, crs)
   step <- res / terra::res(x)
   if (any(!.is_whole(step, 1e-6)) || any(round(step) < 1)) {
     stop(
@@ -94,7 +120,14 @@ landweb_lattice_crop <- function(x, studyArea, res = 240, anchor = landweb_latti
 
 #' @rdname landweb_lattice
 #' @export
-landweb_on_lattice <- function(x, res = 240, anchor = landweb_lattice_anchor(), tol = 1e-6) {
+landweb_on_lattice <- function(
+  x,
+  res = 240,
+  anchor = landweb_lattice_anchor(),
+  tol = 1e-6,
+  crs = LandWebCRS
+) {
+  .stop_if_off_lattice_crs(x, crs)
   if (!isTRUE(all(abs(terra::res(x) - res) <= tol))) {
     return(FALSE)
   }

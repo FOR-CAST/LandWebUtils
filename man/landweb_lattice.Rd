@@ -13,20 +13,22 @@ landweb_lattice_crop(
   x,
   studyArea,
   res = 240,
-  anchor = landweb_lattice_anchor()
+  anchor = landweb_lattice_anchor(),
+  crs = LandWebCRS
 )
 
 landweb_on_lattice(
   x,
   res = 240,
   anchor = landweb_lattice_anchor(),
-  tol = 1e-06
+  tol = 1e-06,
+  crs = LandWebCRS
 )
 }
 \arguments{
-\item{x}{\code{SpatRaster} in \code{LandWebCRS} (the anchor is a point in it; this is not checked) at a
-resolution that divides \code{res} (30 m for the SCANFI layers), with its cell edges a whole number of
-its cells from the anchor.}
+\item{x}{\code{SpatRaster} in the lattice's coordinate reference system (\code{crs}) at a resolution that
+divides \code{res} (30 m for the SCANFI layers), with its cell edges a whole number of its cells from
+the anchor.}
 
 \item{studyArea}{\code{sf}, \code{sfc} or \code{SpatVector} polygons; projected to the coordinate reference system
 of \code{x}.}
@@ -34,6 +36,10 @@ of \code{x}.}
 \item{res}{lattice step in metres.}
 
 \item{anchor}{named numeric \code{c(x =, y =)}: the upper-left corner of the lattice.}
+
+\item{crs}{the coordinate reference system of the lattice, in which \code{anchor} is a point. \code{x} must be
+in it, as \code{terra::same.crs()} decides: it compares the definitions, not their names, so SCANFI's
+\code{NAD_1983_Canada_Lambert} counts as \code{LandWebCRS}.}
 
 \item{tol}{how far from a whole number of cells an edge may be and still count as on the lattice.}
 }
@@ -57,4 +63,8 @@ their results can be mosaicked without resampling.
 \item \code{landweb_on_lattice()} tests whether a raster is at resolution \code{res} with its cell edges on the
 lattice.
 }
+
+Both stop when \code{x} is not in the lattice's coordinate reference system (\code{crs}): the anchor is a
+point in that system, so in any other the same numbers name other places, and a raster whose edges
+happen to fall on whole steps from the anchor would pass.
 }
