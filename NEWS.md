@@ -18,6 +18,10 @@
 
 * `plotFMA()` and `plotLandWeb()` work with current sf again. They passed the FMA object itself as the target CRS of `sf::st_transform()`, which sf no longer accepts ("the condition has length > 1"); they now pass its `sf::st_crs()`.
 
+## Bug fixes
+
+* `cc_age_composite()` covers the whole extent of the study area, on the base raster's grid. It cropped the base raster without extending it, so where the study area reached past the base's edge (fRI's composite ends at the LandWeb area's bounding box; a 50 km buffer does not) the fill could not supply ages there, and `cc_age_pct_missing()` left that forest out of both its counts.
+
 # LandWebUtils 1.1.1 (2026-11-25)
 
 * New `top_species()`: the `n` most abundant species of a landscape from their shares (ties by name, in C-locale order; `shares` names and `n` are checked), for reports that keep only the common species (1.1.0.9002).

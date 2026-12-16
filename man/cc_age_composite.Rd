@@ -30,13 +30,13 @@ other work (see Details).}
 meaning non-treed). \code{NA} if the source has none.}
 }
 \value{
-A \code{SpatRaster} on \code{base}'s grid, cropped and masked to \code{studyArea}.
+A \code{SpatRaster} on \code{base}'s grid, covering the extent of \code{studyArea} and masked to it.
 }
 \description{
-Crops the primary age raster to the study area, converts its NoData sentinel to \code{NA}, and
-optionally fills the cells it leaves empty from a second age raster aged forward to the same
-epoch. Promoted from \code{LandWeb_preamble}, where \code{base} is fRI Research's \code{age_in2025} and \code{fill}
-is NTEMS forest age.
+Crops the primary age raster to the study area, extending it where the study area reaches past
+its edge, converts its NoData sentinel to \code{NA}, and optionally fills the cells it leaves empty
+from a second age raster aged forward to the same epoch. Promoted from \code{LandWeb_preamble}, where
+\code{base} is fRI Research's \code{age_in2025} and \code{fill} is NTEMS forest age.
 }
 \section{Fill, never minimum}{
 \code{base} stays authoritative: \code{fill} only supplies cells \code{base} left empty. A cell-wise minimum
@@ -54,6 +54,14 @@ fails on correct data, and whether the flag "took" depends on how the raster is 
 
 \code{fill}'s sentinel is converted \strong{before} it is reprojected and aged, so it can never surface as
 \code{sentinel + (epoch - fillYear)} (e.g. 258).
+}
+
+\section{Extent}{
+The result covers the whole extent of \code{studyArea}, on \code{base}'s grid, even where \code{base} stops
+short of it: \code{age_in2025} covers only the LandWeb area's bounding box, and a study area buffered
+past it does not stop there. Cells beyond \code{base}'s edge start empty, so \code{fill} can supply them
+and \code{\link[=cc_age_pct_missing]{cc_age_pct_missing()}} counts the forest there. Cropped to \code{base}'s own extent instead, that
+forest would get no age from \code{fill} and would be left out of the missing-age check altogether.
 }
 
 \section{Cost}{

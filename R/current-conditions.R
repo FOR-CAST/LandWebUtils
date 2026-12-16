@@ -105,10 +105,10 @@ lcc2020_remap_table <- function(lccClasses, ccClasses, treeClassesToReplace,
 
 #' Composite current-condition stand age, filling gaps from a second source
 #'
-#' Crops the primary age raster to the study area, converts its NoData sentinel to `NA`, and
-#' optionally fills the cells it leaves empty from a second age raster aged forward to the same
-#' epoch. Promoted from `LandWeb_preamble`, where `base` is fRI Research's `age_in2025` and `fill`
-#' is NTEMS forest age.
+#' Crops the primary age raster to the study area, extending it where the study area reaches past
+#' its edge, converts its NoData sentinel to `NA`, and optionally fills the cells it leaves empty
+#' from a second age raster aged forward to the same epoch. Promoted from `LandWeb_preamble`, where
+#' `base` is fRI Research's `age_in2025` and `fill` is NTEMS forest age.
 #'
 #' @param base `SpatRaster` of stand age at `epoch`; authoritative wherever it has a value.
 #' @param studyArea `SpatVector` or `sf` polygon(s). Both rasters are cropped to it **before** any
@@ -136,12 +136,19 @@ lcc2020_remap_table <- function(lccClasses, ccClasses, treeClassesToReplace,
 #' `fill`'s sentinel is converted **before** it is reprojected and aged, so it can never surface as
 #' `sentinel + (epoch - fillYear)` (e.g. 258).
 #'
+#' # Extent
+#' The result covers the whole extent of `studyArea`, on `base`'s grid, even where `base` stops
+#' short of it: `age_in2025` covers only the LandWeb area's bounding box, and a study area buffered
+#' past it does not stop there. Cells beyond `base`'s edge start empty, so `fill` can supply them
+#' and [cc_age_pct_missing()] counts the forest there. Cropped to `base`'s own extent instead, that
+#' forest would get no age from `fill` and would be left out of the missing-age check altogether.
+#'
 #' # Cost
 #' Cropping first matters: `age_in2025` alone is about 6.5e9 cells, so aligning a fill at full
 #' extent would move billions of cells to produce one study area's output. `fill` is reprojected
 #' with `method = "near"`, so the result contains only the source's own ages.
 #'
-#' @return A `SpatRaster` on `base`'s grid, cropped and masked to `studyArea`.
+#' @return A `SpatRaster` on `base`'s grid, covering the extent of `studyArea` and masked to it.
 #'
 #' @seealso [cc_age_pct_missing()] to check the result is complete enough to use.
 #' @export
@@ -150,7 +157,8 @@ cc_age_composite <- function(base, studyArea, fill = NULL, fillYear = NULL, epoc
   stopifnot(inherits(base, "SpatRaster"))
   sa <- .asSpatVector(studyArea)
 
-  age <- terra::crop(base, terra::project(sa, terra::crs(base)), mask = TRUE)
+  ## `extend = TRUE`: the study area can reach past `base`'s edge (see "Extent" above).
+  age <- terra::crop(base, terra::project(sa, terra::crs(base)), mask = TRUE, extend = TRUE)
   age <- .sentinelToNA(age, baseNAflag)
 
   if (!is.null(fill)) {

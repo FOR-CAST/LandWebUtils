@@ -166,6 +166,37 @@ test_that("cc_age_composite() without a fill just crops and clears the sentinel"
   expect_identical(v[-1], rep(10, 99))
 })
 
+## `base` covering only columns 1-5 of `cc_grid()`, as fRI's composite covers only the LandWeb area
+cc_half_base <- function(age = 80) {
+  terra::crop(cc_grid(age), cc_poly(1:5))
+}
+
+test_that("cc_age_composite() covers the study area beyond base's edge, and fills it there", {
+  out <- cc_age_composite(cc_half_base(), cc_poly(), cc_grid(50), fillYear = 2022, epoch = 2025)
+  expect_equal(as.vector(terra::ext(out)), as.vector(terra::ext(cc_grid())))
+  expect_equal(terra::res(out), terra::res(cc_half_base()))
+  v <- terra::values(out, mat = FALSE)
+  expect_identical(v[cc_col <= 5], rep(80, 50)) ## base
+  expect_identical(v[cc_col > 5], rep(53, 50)) ## fill, beyond base's extent
+})
+
+test_that("cc_age_composite() extends to the study area only, on base's grid", {
+  ## The fill reaches further than the study area; the result stops at the study area.
+  fill <- terra::extend(cc_grid(50), 5L, fill = 50)
+  out <- cc_age_composite(cc_half_base(), cc_poly(1:8), fill, fillYear = 2025)
+  expect_equal(as.vector(terra::ext(out)), as.vector(terra::ext(cc_poly(1:8))))
+  expect_equal(terra::origin(out), terra::origin(cc_half_base()))
+  expect_identical(terra::values(out, mat = FALSE), rep(rep(c(80, 50), c(5, 3)), times = 10))
+})
+
+test_that("cc_age_composite() leaves the study area beyond base empty when there is no fill", {
+  out <- cc_age_composite(cc_half_base(), cc_poly())
+  expect_equal(as.vector(terra::ext(out)), as.vector(terra::ext(cc_grid())))
+  v <- terra::values(out, mat = FALSE)
+  expect_identical(v[cc_col <= 5], rep(80, 50))
+  expect_true(all(is.na(v[cc_col > 5])))
+})
+
 test_that("cc_age_composite() rejects an unusable fill year", {
   expect_snapshot(error = TRUE, cc_age_composite(cc_grid(1), cc_poly(), cc_grid(1)))
   expect_snapshot(error = TRUE, cc_age_composite(cc_grid(1), cc_poly(), cc_grid(1), fillYear = 2030))
@@ -205,6 +236,21 @@ test_that("cc_age_pct_missing() counts at the age raster's own resolution (the c
 test_that("cc_age_pct_missing() resamples land cover from another grid and CRS", {
   lc <- terra::project(terra::extend(cc_grid(6L), 5L, fill = 6L), "EPSG:3978", method = "near")
   expect_equal(as.numeric(cc_age_pct_missing(cc_grid(80), cc_poly(3:8), lc)), 0)
+})
+
+test_that("cc_age_pct_missing() counts forest beyond the composite's base (the cropped-base bug)", {
+  ## All forest; the base ages the west half only. Unfilled, the east half has no age: 50%, where
+  ## a composite cropped to base's extent left the east half out of the count and read 0%.
+  res <- cc_age_pct_missing(cc_age_composite(cc_half_base(), cc_poly()), cc_poly(), cc_grid(1L))
+  expect_equal(as.numeric(res), 50)
+  expect_identical(attr(res, "nForest"), 100)
+  expect_identical(attr(res, "nAged"), 50)
+  ## A fill that does not reach past base's edge leaves the same gap.
+  part <- cc_age_composite(cc_half_base(), cc_poly(), cc_half_base(50), fillYear = 2025)
+  expect_equal(as.numeric(cc_age_pct_missing(part, cc_poly(), cc_grid(1L))), 50)
+  ## A fill that covers it closes the gap.
+  full <- cc_age_composite(cc_half_base(), cc_poly(), cc_grid(50), fillYear = 2025)
+  expect_equal(as.numeric(cc_age_pct_missing(full, cc_poly(), cc_grid(1L))), 0)
 })
 
 test_that("cc_age_pct_missing() errors when there is no forest to measure", {
