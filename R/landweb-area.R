@@ -95,7 +95,9 @@ landweb_area <- function(lthfc) {
 #' polygons whose rings are wound the wrong way. The buffer is `terra::buffer()`.
 #'
 #' @param x `sf`, `sfc` or `SpatVector` polygons.
-#' @param width buffer distance, in the units of the coordinate reference system of `x`.
+#' @param width buffer distance: in metres when `x` is in longitude/latitude (as `terra::buffer()`
+#'   takes it), otherwise in the units of the coordinate reference system of `x` (metres for
+#'   `LandWebCRS`).
 #'
 #' @return `sf` with one feature, no attribute columns, in the coordinate reference system of `x`.
 #'

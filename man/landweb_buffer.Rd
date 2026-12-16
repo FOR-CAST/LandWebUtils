@@ -9,7 +9,9 @@ landweb_buffer(x, width)
 \arguments{
 \item{x}{\code{sf}, \code{sfc} or \code{SpatVector} polygons.}
 
-\item{width}{buffer distance, in the units of the coordinate reference system of \code{x}.}
+\item{width}{buffer distance: in metres when \code{x} is in longitude/latitude (as \code{terra::buffer()}
+takes it), otherwise in the units of the coordinate reference system of \code{x} (metres for
+\code{LandWebCRS}).}
 }
 \value{
 \code{sf} with one feature, no attribute columns, in the coordinate reference system of \code{x}.
